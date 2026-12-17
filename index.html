@@ -1205,14 +1205,17 @@
                 } catch (eJson) {}
 
                 if (!resp.ok) {
-                  if ((resp.status === 404 || resp.status === 400 || resp.status === 429) && modelIndex + 1 < modelsToTry.length) {
+                  if (
+                    (resp.status === 404 || resp.status === 400 || resp.status === 403 || resp.status === 429) &&
+                    modelIndex + 1 < modelsToTry.length
+                  ) {
                     return attemptWebRequest(modelIndex + 1, 0);
                   }
-                  if ((resp.status === 503 || resp.status === 429) && retryCount < maxRetries) {
+                  if (resp.status === 503 && retryCount < maxRetries) {
                     if (typeof onRetryCallback === 'function') {
                       onRetryCallback(retryCount + 1, maxRetries);
                     }
-                    return waitMs(1800).then(function () {
+                    return waitMs(1500).then(function () {
                       return attemptWebRequest(modelIndex, retryCount + 1);
                     });
                   }
@@ -1535,6 +1538,10 @@
         var _webSearchError = useState('');
         var webSearchError = _webSearchError[0];
         var setWebSearchError = _webSearchError[1];
+
+        var _webSearchNotice = useState('');
+        var webSearchNotice = _webSearchNotice[0];
+        var setWebSearchNotice = _webSearchNotice[1];
 
         var _importingWebIdx = useState(null);
         var importingWebIdx = _importingWebIdx[0];
@@ -3710,6 +3717,7 @@
           setAiProposedRecipe(null);
           setAiWeekPickerOpen(false);
           setWebSearchError('');
+          setWebSearchNotice('');
           setImportingWebIdx(null);
           setAiTargetDay(daysOfWeek[0] || 'Lunes');
           setAiTargetSlot('Comida');
@@ -3727,92 +3735,152 @@
 
           setWebSearchLoading(true);
           setWebSearchError('');
+          setWebSearchNotice('');
           setWebSearchResults([]);
           setAiError('');
 
           var hasTm = selectedAppliances.indexOf('Thermomix') !== -1;
+          var recentDishes = getRecentDishNames(weeklyPlan, resolvedRecipeMap, daysOfWeek).slice(0, 30);
+          var antiRepeatLine =
+            recentDishes.length > 0
+              ? 'Evita repetir estos platos cocinados recientemente: ' + recentDishes.join(', ') + '.\n'
+              : '';
+
+          function parseRecipeOptionLines(rawText, sourcesArr, isFallbackMode) {
+            var rawLines = String(rawText || '')
+              .replace(/```[a-z]*\n?/gi, '')
+              .replace(/```/g, '')
+              .split(/\r?\n/)
+              .map(function (l) {
+                return l.replace(/^[\-\*\d\.\)\s]+/, '').trim();
+              })
+              .filter(function (l) {
+                return l.indexOf('|') !== -1;
+              })
+              .slice(0, 4);
+
+            if (rawLines.length === 0) {
+              throw new Error('No se encontraron recetas claras para esa búsqueda. Prueba con otros ingredientes.');
+            }
+
+            var sources = Array.isArray(sourcesArr) ? sourcesArr : [];
+            return rawLines.map(function (line, idx) {
+              var cols = line.split('|').map(function (c) {
+                return String(c || '').trim();
+              });
+              var title = cols[0] || 'Receta ' + (idx + 1);
+              var summary = cols[1] || '';
+              var keyIngredients = cols[2] || '';
+              var siteName = cols[3] || '';
+
+              if (isFallbackMode) {
+                return {
+                  title: title,
+                  summary: summary,
+                  keyIngredients: keyIngredients,
+                  sourceName: 'Propuesta Chef ZoLuKa',
+                  sourceUrl: '',
+                  isFallback: true
+                };
+              }
+
+              var matchedSource = null;
+              if (siteName) {
+                var normSite = normalizeText(siteName);
+                for (var s = 0; s < sources.length; s++) {
+                  if (normalizeText(sources[s].title).indexOf(normSite) !== -1) {
+                    matchedSource = sources[s];
+                    break;
+                  }
+                }
+              }
+              if (!matchedSource && sources[idx]) {
+                matchedSource = sources[idx];
+              }
+              return {
+                title: title,
+                summary: summary,
+                keyIngredients: keyIngredients,
+                sourceName: (matchedSource && matchedSource.title) || siteName || 'Receta web',
+                sourceUrl: (matchedSource && matchedSource.uri) || '',
+                isFallback: false
+              };
+            });
+          }
+
           var searchPrompt =
             'Busca en webs de cocina en español 4 recetas reales y distintas para: "' + q + '".\n' +
             'Respeta estrictamente estas preferencias -> Dietas: ' + (selectedDiets.join(', ') || 'Ninguna') +
             '; Alergias PROHIBIDAS: ' + (selectedAllergens.join(', ') || 'Ninguna') +
             '; Alimentos vetados PROHIBIDOS: ' + (bannedList.join(', ') || 'Ninguno') + '.\n' +
+            antiRepeatLine +
             (hasTm ? 'Si encajan recetas compatibles con Thermomix, inclúyelas con prioridad.\n' : '') +
             'Devuelve EXACTAMENTE 4 líneas usando el separador exacto " | " (sin encabezados ni texto extra):\n' +
             'NOMBRE DE LA RECETA | RESUMEN BREVE (máx. 16 palabras) | INGREDIENTES PRINCIPALES | NOMBRE DE LA WEB';
 
           callGeminiWebSearch(searchPrompt, geminiKey)
             .then(function (res) {
-              var rawLines = String(res.text || '')
-                .split(/\r?\n/)
-                .map(function (l) {
-                  return l.replace(/^[\-\*\d\.\)\s]+/, '').trim();
-                })
-                .filter(function (l) {
-                  return l.indexOf('|') !== -1;
-                })
-                .slice(0, 4);
-
-              if (rawLines.length === 0) {
-                throw new Error('No se encontraron recetas claras para esa búsqueda. Prueba con otros ingredientes.');
-              }
-
-              var sources = Array.isArray(res.sources) ? res.sources : [];
-              var parsedResults = rawLines.map(function (line, idx) {
-                var cols = line.split('|').map(function (c) {
-                  return String(c || '').trim();
-                });
-                var title = cols[0] || 'Receta web ' + (idx + 1);
-                var summary = cols[1] || '';
-                var keyIngredients = cols[2] || '';
-                var siteName = cols[3] || '';
-                var matchedSource = null;
-                if (siteName) {
-                  var normSite = normalizeText(siteName);
-                  for (var s = 0; s < sources.length; s++) {
-                    if (normalizeText(sources[s].title).indexOf(normSite) !== -1) {
-                      matchedSource = sources[s];
-                      break;
-                    }
-                  }
-                }
-                if (!matchedSource && sources[idx]) {
-                  matchedSource = sources[idx];
-                }
-                return {
-                  title: title,
-                  summary: summary,
-                  keyIngredients: keyIngredients,
-                  sourceName: (matchedSource && matchedSource.title) || siteName || 'Receta web',
-                  sourceUrl: (matchedSource && matchedSource.uri) || ''
-                };
-              });
-
+              var parsedResults = parseRecipeOptionLines(res.text, res.sources, false);
               setWebSearchResults(parsedResults);
               setWebSearchLoading(false);
             })
-            .catch(function (err) {
-              setWebSearchLoading(false);
-              setWebSearchError(
-                (err && err.message ? err.message + ' ' : '') +
-                  'No se pudo completar la búsqueda online ahora mismo. Puedes preguntar directamente en la pestaña Consulta libre.'
-              );
+            .catch(function () {
+              // Respaldo automático con Chef ZoLuKa (gemini-3.5-flash-lite) si Google Search no tiene cuota
+              var fallbackPrompt =
+                'Propón 4 recetas caseras españolas distintas, apetecibles y variadas para: "' + q + '".\n' +
+                'Respeta estrictamente -> Dietas: ' + (selectedDiets.join(', ') || 'Ninguna') +
+                '; Alergias PROHIBIDAS: ' + (selectedAllergens.join(', ') || 'Ninguna') +
+                '; Alimentos vetados PROHIBIDOS: ' + (bannedList.join(', ') || 'Ninguno') +
+                '; Electrodomésticos: ' + (selectedAppliances.join(', ') || 'Horno / Vitro') + '.\n' +
+                antiRepeatLine +
+                (hasTm ? 'Prioriza opciones que queden excelentes en Thermomix.\n' : '') +
+                'Devuelve EXACTAMENTE 4 líneas usando el separador exacto " | " (sin encabezados, sin numeración ni texto extra):\n' +
+                'NOMBRE DE LA RECETA | RESUMEN BREVE (máx. 16 palabras) | INGREDIENTES PRINCIPALES | ESTILO (ej. Tradicional, Vapor, Guiso, Plancha)';
+
+              return callGeminiApi(
+                [{ text: fallbackPrompt }],
+                geminiKey,
+                'Eres Chef ZoLuKa, experto en cocina casera española. Devuelve exclusivamente las 4 líneas solicitadas separadas por " | ".',
+                null,
+                { temperature: 0.9 }
+              )
+                .then(function (fallbackText) {
+                  var fallbackResults = parseRecipeOptionLines(fallbackText, [], true);
+                  setWebSearchResults(fallbackResults);
+                  setWebSearchNotice(
+                    'Búsqueda web de Google no disponible en tu plan actual; mostrando 4 propuestas variadas de Chef ZoLuKa listas para adaptar.'
+                  );
+                  setWebSearchLoading(false);
+                })
+                .catch(function (errFallback) {
+                  setWebSearchLoading(false);
+                  setWebSearchError(
+                    (errFallback && errFallback.message ? errFallback.message + ' ' : '') +
+                      'No se pudieron obtener recetas ahora mismo. Prueba en unos segundos o usa Consulta libre.'
+                  );
+                });
             });
         }
 
         function handleImportWebRecipe(item, idx) {
           if (!item) return;
           setImportingWebIdx(idx);
+          var hasExternalUrl = !item.isFallback && item.sourceUrl;
           var adaptPrompt =
-            'Adapta esta receta real encontrada en internet al formato exacto de ZoLuKa para 1 adulto (baseServings: 1), ajustándola estrictamente a mis alergias, dietas, alimentos vetados y electrodomésticos activos:\n' +
+            (hasExternalUrl
+              ? 'Adapta esta receta real encontrada en internet al formato exacto de ZoLuKa para 1 adulto (baseServings: 1), ajustándola estrictamente a mis alergias, dietas, alimentos vetados y electrodomésticos activos:\n'
+              : 'Desarrolla y adapta esta receta al formato exacto de ZoLuKa para 1 adulto (baseServings: 1), ajustándola estrictamente a mis alergias, dietas, alimentos vetados y electrodomésticos activos:\n') +
             '- Nombre: ' + item.title + '\n' +
             (item.summary ? '- Descripción: ' + item.summary + '\n' : '') +
             (item.keyIngredients ? '- Ingredientes clave: ' + item.keyIngredients + '\n' : '') +
-            '- Fuente web: ' + (item.sourceName || 'Receta web') + (item.sourceUrl ? ' (' + item.sourceUrl + ')' : '') + '\n' +
-            'Incluye en "recipe" los campos "sourceName": "' + (item.sourceName || '') + '" y "sourceUrl": "' + (item.sourceUrl || '') + '".';
+            (hasExternalUrl
+              ? '- Fuente web: ' + (item.sourceName || 'Receta web') + ' (' + item.sourceUrl + ')\n' +
+                'Incluye en "recipe" los campos "sourceName": "' + (item.sourceName || '') + '" y "sourceUrl": "' + item.sourceUrl + '".'
+              : 'Deja "sourceName": "" y "sourceUrl": "" vacíos en "recipe".');
 
           handleAskChefAi(adaptPrompt, {
-            sourceName: item.sourceName || '',
-            sourceUrl: item.sourceUrl || ''
+            sourceName: hasExternalUrl ? item.sourceName || '' : '',
+            sourceUrl: hasExternalUrl ? item.sourceUrl || '' : ''
           });
         }
 
@@ -7485,6 +7553,16 @@
                             webSearchLoading ? 'Buscando...' : 'Buscar'
                           )
                         ),
+                        webSearchNotice
+                          ? h(
+                              'div',
+                              {
+                                className:
+                                  'p-2.5 rounded-2xl bg-[#ECF2EC] border border-[#C6D5C7] text-[11px] font-semibold text-[#4A6B5D]'
+                              },
+                              '✨ ' + webSearchNotice
+                            )
+                          : null,
                         webSearchError
                           ? h(
                               'div',
@@ -7528,7 +7606,9 @@
                                             },
                                             'Fuente: ' + item.sourceName + ' ↗'
                                           )
-                                        : 'Fuente: ' + item.sourceName
+                                        : item.isFallback
+                                          ? '✨ ' + item.sourceName
+                                          : 'Fuente: ' + item.sourceName
                                     )
                                   ),
                                   h(
