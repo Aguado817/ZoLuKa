@@ -301,7 +301,8 @@
         { id: 'p_pimiento_piquillo', name: 'Pimientos del piquillo', packaged: true, format: '250 g', unit: 'g', amount: 250, price: 1.35, category: 'Conservas y Legumbres', icon: '🫑', nutritionPer100: { kcal: 38, protein: 1.2, carbs: 7, fat: 0.3, fiber: 1.8 } },
         { id: 'p_salsa_soja', name: 'Salsa de soja', packaged: true, format: '250 ml', unit: 'ml', amount: 250, price: 1.55, category: 'Aceites y Condimentos', icon: '🥢', nutritionPer100: { kcal: 53, protein: 8, carbs: 4.9, fat: 0.1, fiber: 0.8 } },
         { id: 'p_caldo_pollo', name: 'Caldo de pollo o verduras', packaged: true, format: '1 L', unit: 'ml', amount: 1000, price: 1.10, category: 'Conservas y Legumbres', icon: '🥣', nutritionPer100: { kcal: 12, protein: 1.2, carbs: 0.8, fat: 0.4, fiber: 0 } },
-        { id: 'p_salsa_bbq', name: 'Salsa barbacoa', packaged: true, format: '350 g', unit: 'g', amount: 350, price: 1.45, category: 'Aceites y Condimentos', icon: '🍯', nutritionPer100: { kcal: 145, protein: 1, carbs: 34, fat: 0.4, fiber: 0.8 } }
+        { id: 'p_salsa_bbq', name: 'Salsa barbacoa', packaged: true, format: '350 g', unit: 'g', amount: 350, price: 1.45, category: 'Aceites y Condimentos', icon: '🍯', nutritionPer100: { kcal: 145, protein: 1, carbs: 34, fat: 0.4, fiber: 0.8 } },
+        { id: 'p_agua', name: 'Agua', packaged: false, format: 'grifo', unit: 'ml', amount: 1000, price: 0.00, category: 'Básicos de Cocina', icon: '💧', excludeFromShopping: true, nutritionPer100: { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 } }
       ];
 
       // =========================================================================
@@ -437,17 +438,18 @@
             { productId: 'p_patatas', qty: 350 },
             { productId: 'p_cebolla', qty: 100 },
             { productId: 'p_quesitos', qty: 120 },
-            { productId: 'p_aceite_oliva', qty: 25 }
+            { productId: 'p_aceite_oliva', qty: 25 },
+            { productId: 'p_agua', qty: 450 }
           ],
           steps: [
             'Trocea la cebolla, las patatas peladas y el calabacín limpio.',
-            'Rehoga la cebolla con el aceite, añade el calabacín y las patatas, cubre con agua y una pizca de sal.',
+            'Rehoga la cebolla con el aceite, añade el calabacín y las patatas, añade el agua y una pizca de sal.',
             'Cuece 15 minutos, incorpora los quesitos y tritura hasta obtener una crema fina.'
           ],
           thermomixSteps: [
             'Pon la cebolla troceada y el aceite de oliva en el vaso y pica 4 seg / vel. 5.',
             'Sofríe la cebolla 5 min / 120°C / vel. 1.',
-            'Añade el calabacín y las patatas en trozos, cubre con agua y sal y cuece 15 min / 100°C / vel. 1.',
+            'Añade el calabacín y las patatas en trozos, añade el agua y sal y cuece 15 min / 100°C / vel. 1.',
             'Incorpora los quesitos y tritura 1 min / vel. 5-10 progresivamente hasta lograr una crema fina.'
           ]
         },
@@ -570,17 +572,18 @@
             { productId: 'p_espinacas', qty: 200 },
             { productId: 'p_tomate_trit', qty: 200 },
             { productId: 'p_cebolla', qty: 100 },
-            { productId: 'p_aceite_oliva', qty: 20 }
+            { productId: 'p_aceite_oliva', qty: 20 },
+            { productId: 'p_agua', qty: 450 }
           ],
           steps: [
             'Escurre y enjuaga los garbanzos cocidos.',
             'Rehoga la cebolla con el aceite, añade el tomate triturado y pimentón dulce.',
-            'Agrega los garbanzos, el arroz y agua abundante; cuece 14 minutos e incorpora las espinacas al final.'
+            'Agrega los garbanzos, el arroz y el agua; cuece 14 minutos e incorpora las espinacas al final.'
           ],
           thermomixSteps: [
             'Pon la cebolla y el aceite de oliva en el vaso, pica 4 seg / vel. 5 y sofríe 5 min / 120°C / vel. 1.',
             'Añade el tomate triturado y el pimentón dulce y sofríe 3 min / 120°C / vel. 1.',
-            'Incorpora los garbanzos escurridos, el arroz, agua abundante y sal y cuece 14 min / 100°C / giro inverso / vel. cuchara.',
+            'Incorpora los garbanzos escurridos, el arroz, el agua y sal y cuece 14 min / 100°C / giro inverso / vel. cuchara.',
             'Agrega las espinacas frescas por el bocal y programa 2 min / 100°C / giro inverso / vel. cuchara.'
           ]
         },
@@ -661,7 +664,8 @@
             { productId: 'p_pavo', qty: 320 },
             { productId: 'p_tomate_trit', qty: 250 },
             { productId: 'p_cebolla', qty: 100 },
-            { productId: 'p_aceite_oliva', qty: 20 }
+            { productId: 'p_aceite_oliva', qty: 20 },
+            { productId: 'p_agua', qty: 400 }
           ],
           steps: [
             'Cuece la pasta en agua con sal durante 10 minutos.',
@@ -672,7 +676,7 @@
             'Pon la cebolla y el aceite de oliva en el vaso, pica 4 seg / vel. 5 y sofríe 5 min / 120°C / vel. 1.',
             'Añade el pavo troceado y salpimentado y rehoga 4 min / 120°C / giro inverso / vel. cuchara.',
             'Vierte el tomate triturado y cocina 5 min / 100°C / giro inverso / vel. cuchara.',
-            'Agrega agua hirviendo y la pasta y cuece 10 min / 100°C / giro inverso / vel. cuchara sin poner el cubilete.'
+            'Agrega el agua hirviendo y la pasta y cuece 10 min / 100°C / giro inverso / vel. cuchara sin poner el cubilete.'
           ]
         },
         {
@@ -695,7 +699,8 @@
             { productId: 'p_pimiento', qty: 200 },
             { productId: 'p_tomate_fresco', qty: 200 },
             { productId: 'p_cebolla', qty: 100 },
-            { productId: 'p_aceite_oliva', qty: 25 }
+            { productId: 'p_aceite_oliva', qty: 25 },
+            { productId: 'p_agua', qty: 350 }
           ],
           steps: [
             'Cuece el arroz en agua con sal hasta que esté en su punto y escúrrelo.',
@@ -705,7 +710,7 @@
           thermomixSteps: [
             'Pon la cebolla, el pimiento y el aceite de oliva en el vaso y sofríe 6 min / 120°C / giro inverso / vel. cuchara.',
             'Añade el calabacín y el tomate fresco troceados y rehoga 5 min / Varoma / giro inverso / vel. cuchara.',
-            'Incorpora el arroz, agua caliente y sal y cocina 14 min / 100°C / giro inverso / vel. cuchara. Deja reposar 2 minutos antes de servir.'
+            'Incorpora el arroz, el agua caliente y sal y cocina 14 min / 100°C / giro inverso / vel. cuchara. Deja reposar 2 minutos antes de servir.'
           ]
         },
         {
@@ -1535,12 +1540,13 @@
             { productId: 'p_cebolla', qty: 150 },
             { productId: 'p_salsa_soja', qty: 20 },
             { productId: 'p_patatas', qty: 400 },
-            { productId: 'p_aceite_oliva', qty: 25 }
+            { productId: 'p_aceite_oliva', qty: 25 },
+            { productId: 'p_agua', qty: 100 }
           ],
           steps: [
             'Salpimienta las costillas y márcalas brevemente en sartén con un hilo de aceite para sellarlas.',
             'Coloca la cebolla y las patatas troceadas en el fondo de la olla lenta; dispón las costillas encima.',
-            'Vierte el zumo y la ralladura de naranja, la salsa de soja y un poco de agua. Tapa y cocina 4 horas en ALTA.'
+            'Vierte el zumo y la ralladura de naranja, la salsa de soja y el agua. Tapa y cocina 4 horas en ALTA.'
           ]
         },
         {
@@ -1563,12 +1569,13 @@
             { productId: 'p_patatas', qty: 500 },
             { productId: 'p_cebolla', qty: 150 },
             { productId: 'p_aceite_oliva', qty: 25 },
-            { productId: 'p_limon', qty: 60 }
+            { productId: 'p_limon', qty: 60 },
+            { productId: 'p_agua', qty: 300 }
           ],
           steps: [
             'Corta el lomo de cerdo en dados y adóbalo con ajo picado, sal, pimienta y curry suave.',
             'Introduce en la olla lenta el aceite, la cebolla, la berenjena, el calabacín, las patatas en cubos y el cerdo.',
-            'Cubre justo con agua, tapa y cocina 4 horas en ALTA (u 8 horas en BAJA). Al servir, rocía con zumo de limón.'
+            'Añade el agua, tapa y cocina 4 horas en ALTA (u 8 horas en BAJA). Al servir, rocía con zumo de limón.'
           ]
         },
         {
@@ -1620,11 +1627,12 @@
             { productId: 'p_cebolla', qty: 150 },
             { productId: 'p_tomate_trit', qty: 400 },
             { productId: 'p_patatas', qty: 450 },
-            { productId: 'p_aceite_oliva', qty: 30 }
+            { productId: 'p_aceite_oliva', qty: 30 },
+            { productId: 'p_agua', qty: 150 }
           ],
           steps: [
             'Prepara las albóndigas mezclando la carne, huevo, pan rallado, ajo y sal; dóralas ligeramente por fuera.',
-            'Pocha la cebolla con aceite y el tomate triturado; pásalo a la olla lenta con la sepia troceada, un chorro de vino y un poco de agua y cocina 1 h 30 min en ALTA.',
+            'Pocha la cebolla con aceite y el tomate triturado; pásalo a la olla lenta con la sepia troceada, un chorrito de vino blanco y el agua y cocina 1 h 30 min en ALTA.',
             'Incorpora las albóndigas y las patatas en dados y cocina 2 horas más en ALTA hasta espesar la salsa.'
           ]
         },
@@ -1648,11 +1656,12 @@
             { productId: 'p_zanahoria', qty: 200 },
             { productId: 'p_cebolla', qty: 200 },
             { productId: 'p_patatas', qty: 400 },
-            { productId: 'p_aceite_oliva', qty: 30 }
+            { productId: 'p_aceite_oliva', qty: 30 },
+            { productId: 'p_agua', qty: 250 }
           ],
           steps: [
             'Sofríe en sartén la cebolla laminada y las zanahorias en rodajas con aceite de oliva.',
-            'Pasa el sofrito a la olla lenta con la ternera en dados salpimentada, las patatas, laurel y un vaso de caldo o agua.',
+            'Pasa el sofrito a la olla lenta con la ternera en dados salpimentada, las patatas, laurel y el agua (o la misma medida de caldo).',
             'Cocina 3 horas en ALTA, añade las habas y los guisantes y termina 1 hora más en ALTA.'
           ]
         },
@@ -1674,11 +1683,12 @@
             { productId: 'p_setas', qty: 400 },
             { productId: 'p_cebolla', qty: 200 },
             { productId: 'p_patatas', qty: 500 },
-            { productId: 'p_aceite_oliva', qty: 30 }
+            { productId: 'p_aceite_oliva', qty: 30 },
+            { productId: 'p_agua', qty: 150 }
           ],
           steps: [
             'Sazona la pieza de lomo con romero, tomillo, ajo en polvo, sal y pimienta; séllala por fuera en una sartén caliente.',
-            'En el mismo aceite pocha la cebolla; pásala a la olla lenta junto a las setas, las patatas en rodajas gruesas y un chorro de vino blanco o caldo.',
+            'En el mismo aceite pocha la cebolla; pásala a la olla lenta junto a las setas, las patatas en rodajas gruesas y el agua (o la misma medida de caldo o vino blanco).',
             'Coloca el lomo encima y cocina 4 horas en ALTA (o 7 horas en BAJA). Filetea y sirve con su salsa.'
           ]
         },
@@ -1752,12 +1762,13 @@
             { productId: 'p_patatas', qty: 700 },
             { productId: 'p_cebolla', qty: 200 },
             { productId: 'p_limon', qty: 120 },
-            { productId: 'p_aceite_oliva', qty: 35 }
+            { productId: 'p_aceite_oliva', qty: 35 },
+            { productId: 'p_agua', qty: 120 }
           ],
           steps: [
             'Cubre el fondo de la olla lenta con las patatas en rodajas gruesas, la cebolla en dados y ajo picado.',
             'Introduce medio limón y unos dientes de ajo dentro del pollo y colócalo sobre las patatas.',
-            'Rocía con aceite de oliva, el zumo del otro medio limón, orégano, sal, pimienta y un poco de agua. Cocina 5 horas en ALTA.'
+            'Rocía con aceite de oliva, el zumo del otro medio limón, orégano, sal, pimienta y el agua. Cocina 5 horas en ALTA.'
           ]
         },
         {
@@ -1804,10 +1815,11 @@
             { productId: 'p_limon', qty: 120 },
             { productId: 'p_cebolla', qty: 150 },
             { productId: 'p_patatas', qty: 450 },
-            { productId: 'p_aceite_oliva', qty: 25 }
+            { productId: 'p_aceite_oliva', qty: 25 },
+            { productId: 'p_agua', qty: 250 }
           ],
           steps: [
-            'Pon en la olla lenta agua, cebolla en rodajas, rodajas de limón, laurel, eneldo o perejil, sal y las patatas en láminas finas; calienta 30 minutos en ALTA.',
+            'Pon en la olla lenta el agua, la cebolla en rodajas, rodajas de limón, laurel, eneldo o perejil, sal y las patatas en láminas finas; calienta 30 minutos en ALTA.',
             'Coloca encima los lomos de salmón salpimentados con la piel hacia abajo y tapa.',
             'Cocina 45–60 minutos en BAJA y sirve con un hilo de aceite de oliva virgen extra.'
           ]
@@ -1857,11 +1869,12 @@
             { productId: 'p_cebolla', qty: 180 },
             { productId: 'p_tomate_frito', qty: 100 },
             { productId: 'p_patatas', qty: 450 },
-            { productId: 'p_aceite_oliva', qty: 30 }
+            { productId: 'p_aceite_oliva', qty: 30 },
+            { productId: 'p_agua', qty: 150 }
           ],
           steps: [
             'Pocha en una sartén la cebolla y el ajo picados con aceite y mezcla con el tomate frito.',
-            'Pasa la base a la olla lenta con el calabacín y las patatas en rodajas, laurel y un chorro de vino blanco o caldo.',
+            'Pasa la base a la olla lenta con el calabacín y las patatas en rodajas, laurel y el agua (o la misma medida de caldo o vino blanco).',
             'Coloca los medallones de rape y los gambones encima, tapa y cocina 2 h 30 min en temperatura ALTA.'
           ]
         },
@@ -1885,11 +1898,12 @@
             { productId: 'p_cebolla', qty: 180 },
             { productId: 'p_tomate_frito', qty: 150 },
             { productId: 'p_patatas', qty: 500 },
-            { productId: 'p_aceite_oliva', qty: 30 }
+            { productId: 'p_aceite_oliva', qty: 30 },
+            { productId: 'p_agua', qty: 200 }
           ],
           steps: [
             'Sofríe brevemente la cebolla y el ajo picados con aceite, añade el tomate frito y orégano.',
-            'Vierte en la olla lenta junto a las patatas chascadas, las anillas de calamar, los gambones, laurel y un chorrito de vino blanco o caldo.',
+            'Vierte en la olla lenta junto a las patatas chascadas, las anillas de calamar, los gambones, laurel y el agua (o la misma medida de caldo o vino blanco).',
             'Coloca la merluza sazonada encima, tapa y cocina 2 horas en ALTA (o 4 horas en BAJA).'
           ]
         },
@@ -1939,11 +1953,12 @@
             { productId: 'p_cebolla', qty: 150 },
             { productId: 'p_arroz', qty: 280 },
             { productId: 'p_limon', qty: 100 },
-            { productId: 'p_aceite_oliva', qty: 25 }
+            { productId: 'p_aceite_oliva', qty: 25 },
+            { productId: 'p_agua', qty: 150 }
           ],
           steps: [
             'Sofríe la cebolla, ajo y jengibre con aceite y tuesta ligeramente el curry, la cúrcuma y el comino.',
-            'Pasa a la olla lenta con el tomate triturado, zumo de limón y un chorrito de agua; cocina 2 horas en BAJA.',
+            'Pasa a la olla lenta con el tomate triturado, zumo de limón y el agua; cocina 2 horas en BAJA.',
             'Añade los gambones pelados y cocina 45–60 minutos más. Sirve sobre arroz blanco cocido.'
           ]
         },
@@ -1965,10 +1980,11 @@
             { productId: 'p_quinoa', qty: 200 },
             { productId: 'p_limon', qty: 100 },
             { productId: 'p_calabacin', qty: 300 },
-            { productId: 'p_aceite_oliva', qty: 25 }
+            { productId: 'p_aceite_oliva', qty: 25 },
+            { productId: 'p_agua', qty: 150 }
           ],
           steps: [
-            'Coloca en la olla lenta un fondo de agua y el calabacín en rodajas; dispón encima los lomos de bacalao.',
+            'Coloca en la olla lenta el agua y el calabacín en rodajas; dispón encima los lomos de bacalao.',
             'Rocía con zumo de limón, aceite de oliva, hierbas provenzales y pimienta negra; tapa y cocina 2 horas en BAJA.',
             'Sirve acompañado de quinoa lavada y cocida al punto.'
           ]
@@ -1992,12 +2008,13 @@
             { productId: 'p_arroz', qty: 160 },
             { productId: 'p_guisantes', qty: 150 },
             { productId: 'p_tomate_trit', qty: 250 },
-            { productId: 'p_queso_rallado', qty: 120 }
+            { productId: 'p_queso_rallado', qty: 120 },
+            { productId: 'p_agua', qty: 150 }
           ],
           steps: [
             'Corta la parte superior de los pimientos y limpia las semillas. Cuece ligeramente el arroz.',
             'Mezcla la carne picada con el arroz, los guisantes, la mitad del tomate, sal y pimienta; rellena los pimientos y corona con queso rallado.',
-            'Pon el resto del tomate con un poco de agua en la base de la olla lenta, coloca los pimientos de pie y cocina 3 horas en ALTA.'
+            'Pon el resto del tomate con el agua en la base de la olla lenta, coloca los pimientos de pie y cocina 3 horas en ALTA.'
           ]
         },
         {
@@ -2046,11 +2063,12 @@
             { productId: 'p_tomate_fresco', qty: 250 },
             { productId: 'p_guisantes', qty: 200 },
             { productId: 'p_garbanzos', qty: 200 },
-            { productId: 'p_aceite_oliva', qty: 25 }
+            { productId: 'p_aceite_oliva', qty: 25 },
+            { productId: 'p_agua', qty: 300 }
           ],
           steps: [
             'Pela y trocea las patatas, separa la coliflor en ramilletes y pica los tomates frescos.',
-            'Introduce todo en la olla lenta junto a los guisantes, los garbanzos escurridos, curry, cúrcuma, comino, sal, aceite y agua.',
+            'Introduce todo en la olla lenta junto a los guisantes, los garbanzos escurridos, curry, cúrcuma, comino, sal, aceite y el agua.',
             'Tapa y cocina 5–6 horas en BAJA hasta que la patata y la coliflor estén tiernas.'
           ]
         },
@@ -2071,12 +2089,13 @@
             { productId: 'p_judias_verdes', qty: 500 },
             { productId: 'p_patatas', qty: 600 },
             { productId: 'p_cebolla', qty: 200 },
-            { productId: 'p_aceite_oliva', qty: 35 }
+            { productId: 'p_aceite_oliva', qty: 35 },
+            { productId: 'p_agua', qty: 120 }
           ],
           steps: [
             'Engrasa ligeramente la cubeta de la olla lenta y corta las patatas y la cebolla en rodajas.',
             'Alterna capas de patata, cebolla y judías verdes sazonando cada capa con eneldo, sal y pimienta.',
-            'Rocía con el aceite de oliva y un chorrito de agua, tapa y cocina 4 horas en ALTA.'
+            'Rocía con el aceite de oliva y el agua, tapa y cocina 4 horas en ALTA.'
           ]
         },
         {
@@ -2153,12 +2172,13 @@
             { productId: 'p_cebolla', qty: 180 },
             { productId: 'p_pimiento', qty: 150 },
             { productId: 'p_chorizo', qty: 150 },
-            { productId: 'p_aceite_oliva', qty: 25 }
+            { productId: 'p_aceite_oliva', qty: 25 },
+            { productId: 'p_agua', qty: 500 }
           ],
           steps: [
             'Pica la cebolla, la zanahoria y el pimiento y chasca las patatas; colócalo todo en la olla lenta.',
             'Incorpora las lentejas enjuagadas, el chorizo en rodajas, laurel, pimentón dulce, ajo y el aceite.',
-            'Cubre con agua dos dedos por encima y cocina 2 h 30 min en ALTA (o 5 h en BAJA si usas lenteja seca remojada).'
+            'Añade el agua y cocina 2 h 30 min en ALTA (o 5 h en BAJA si usas lenteja seca remojada).'
           ]
         },
         {
@@ -2289,11 +2309,12 @@
             { productId: 'p_morcilla', qty: 180 },
             { productId: 'p_ternera_tacos', qty: 250 },
             { productId: 'p_cebolla', qty: 150 },
-            { productId: 'p_aceite_oliva', qty: 15 }
+            { productId: 'p_aceite_oliva', qty: 15 },
+            { productId: 'p_agua', qty: 500 }
           ],
           steps: [
             'Introduce en la olla lenta las fabes escurridas, la carne de ternera, el chorizo, la morcilla y la cebolla pelada entera.',
-            'Cubre con agua dos dedos por encima, añade unas hebras de azafrán, un hilo de aceite y sal.',
+            'Añade el agua, incorpora unas hebras de azafrán, un hilo de aceite y sal.',
             'Cocina 3 horas en BAJA (o 4 h ALTA + 4 h BAJA si usas fabes secas remojadas), deja reposar y retira el exceso de grasa.'
           ]
         }
@@ -2451,7 +2472,8 @@
           return dist.clean.indexOf(id) === -1;
         });
         var tmCookidooRule = hasTm
-          ? '- ESTILO COOKIDOO GENÉRICO (THERMOMIX): En los platos que utilicen Thermomix, redacta "steps" en pasos cortos de una sola acción con accesorios estándar ("Pon en el vaso...", "Coloca la mariposa en las cuchillas...", "Sitúa el cestillo...", "Coloca el recipiente Varoma en su posición...", "Sin poner el cubilete...") indicando SIEMPRE los parámetros exactos en formato: Tiempo / Temperatura (°C o Varoma) / Giro inverso (si procede) / Velocidad (vel. cuchara, vel. 1-10, espiga o turbo). Ej: "Cocina 20 min / Varoma / giro inverso / vel. cuchara." REGLA ESTRICTA: NUNCA menciones modelos concretos de Thermomix (prohibido citar TM5, TM6, TM7, TM31 o modos exclusivos de un modelo).\n'
+          ? '- ESTILO COOKIDOO GENÉRICO (THERMOMIX): En los platos que utilicen Thermomix, redacta "steps" en pasos cortos de una sola acción con accesorios estándar ("Pon en el vaso...", "Coloca la mariposa en las cuchillas...", "Sitúa el cestillo...", "Coloca el recipiente Varoma en su posición...", "Sin poner el cubilete...") indicando SIEMPRE los parámetros exactos en formato: Tiempo / Temperatura (°C o Varoma) / Giro inverso (si procede) / Velocidad (vel. cuchara, vel. 1-10, espiga o turbo). Ej: "Cocina 20 min / Varoma / giro inverso / vel. cuchara." REGLA ESTRICTA: NUNCA menciones modelos concretos de Thermomix (prohibido citar TM5, TM6, TM7, TM31 o modos exclusivos de un modelo).\n' +
+            '- CAPACIDAD Y EVAPORACIÓN EN THERMOMIX: Ten en cuenta que el vaso tiene capacidad limitada (~2,2 L MAX) y apenas evapora líquido a 100°C. Calcula el agua o caldo por 1 adulto de forma comedida para que al escalar a la familia no desborde el vaso (aprox. 70–100 ml/adulto en guisos y estofados, y 180–220 ml/adulto en cremas o sopas).\n'
           : '';
         var forbidUnused =
           unusedApps.length > 0
@@ -2497,7 +2519,7 @@
             dist.summaryText +
             (unusedApps.length > 0 ? '; sin usar ' + unusedApps.join(', ') : '') +
             tmShort +
-            ', con "applianceTip" coherente con el utensilio de cada plato) e indicando SIEMPRE tiempos concretos de cocción y potencia/temperatura en "steps" (en Olla Lenta: horas exactas en BAJA/ALTA, nunca "varias horas"; en Airfryer, Horno o Cocina básica: minutos y °C o intensidad de fuego)'
+            ', con "applianceTip" coherente con el utensilio de cada plato) e indicando SIEMPRE tiempos concretos de cocción y potencia/temperatura en "steps" (en Olla Lenta: horas exactas en BAJA/ALTA, nunca "varias horas"; en Airfryer, Horno o Cocina básica: minutos y °C o intensidad de fuego) e incluyendo SIEMPRE p_agua o p_caldo_pollo con ml exactos en "ingredients" cuando la receta lleve líquido (nunca "un poco de agua o caldo")'
           );
         }
 
@@ -2613,9 +2635,22 @@
           .trim();
       }
 
+      function isWaterName(normName) {
+        var n = String(normName || '').trim();
+        return /^agua(?:\s+(?:caliente|templada|tibia|fria|hirviendo|mineral|natural|del\s+grifo))?$/.test(n);
+      }
+
+      function isExcludedFromShopping(prod) {
+        if (!prod) return false;
+        return !!(prod.excludeFromShopping || prod.id === 'p_agua' || isWaterName(normalizeText(prod.name || '')));
+      }
+
       function inferProductNutrition(prod) {
         if (!prod) return { kcal: 100, protein: 5, carbs: 10, fat: 4, fiber: 1 };
         var n = normalizeText(prod.name || '');
+        if (prod.id === 'p_agua' || isWaterName(n)) {
+          return { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 };
+        }
         var c = normalizeText(prod.category || '');
         var u = prod.unit || 'g';
 
@@ -3553,8 +3588,16 @@
                 var existingProdIds = {};
                 var enrichedProducts = parsed.products.map(function (sp) {
                   if (sp && sp.id) existingProdIds[sp.id] = true;
-                  if (sp && !sp.nutritionPer100 && initialProdMap[sp.id] && initialProdMap[sp.id].nutritionPer100) {
-                    return Object.assign({}, sp, { nutritionPer100: initialProdMap[sp.id].nutritionPer100 });
+                  var initRef = sp && initialProdMap[sp.id];
+                  if (sp && initRef) {
+                    var patch = null;
+                    if (!sp.nutritionPer100 && initRef.nutritionPer100) {
+                      patch = Object.assign(patch || {}, { nutritionPer100: initRef.nutritionPer100 });
+                    }
+                    if (initRef.excludeFromShopping && !sp.excludeFromShopping) {
+                      patch = Object.assign(patch || {}, { excludeFromShopping: true, price: 0 });
+                    }
+                    if (patch) return Object.assign({}, sp, patch);
                   }
                   return sp;
                 });
@@ -4041,7 +4084,7 @@
           for (var i = 0; i < prodIds.length; i++) {
             var pid = prodIds[i];
             var prod = prodLookup[pid];
-            if (!prod) continue;
+            if (!prod || isExcludedFromShopping(prod)) continue;
             var totalNeeded = neededTotals[pid];
             var inPantry = Number(safePantry[pid] || 0);
             var netNeeded = Math.max(0, totalNeeded - inPantry);
@@ -4301,6 +4344,7 @@
             '- Utensilios por prioridad: ' + sdAppDist.summaryText + '\n' +
             secondDishTmRule +
             '- TIEMPOS Y TEMPERATURAS EXACTOS EN COCCIÓN (OBLIGATORIO): En "steps" (y en "applianceTip") indica SIEMPRE tiempos concretos y potencia/temperatura de cocción. Si la receta usa Olla Lenta, especifica SIEMPRE el tiempo estimado en horas y el modo exacto (ej.: "Cocina 6 horas en BAJA o 3 horas en ALTA"), detallando además el tiempo de cada fase si algún ingrediente se añade al final; PROHIBIDO escribir expresiones vagas como "durante varias horas", "a fuego lento un rato" o "hasta que esté hecho" sin horas. Si usa Airfryer, Horno o Cocina básica (vitro/fuegos/microondas), indica siempre minutos y temperatura en °C o intensidad de fuego (ej.: "15 minutos a 185°C").\n' +
+            '- LÍQUIDOS EXACTOS EN INGREDIENTES (OBLIGATORIO): Si la receta necesita agua o caldo para cocinar (guisos, cremas, sopas, arroces, olla lenta o Thermomix), inclúyelos SIEMPRE en "ingredients" con sus ml exactos para 1 adulto usando productId "p_agua" (Agua, 0 €, oculta en lista de compra) o "p_caldo_pollo" (Caldo de pollo o verduras). PROHIBIDO escribir en "steps" expresiones vagas como "añade un poco de agua o caldo", "un chorrito de agua", "agua abundante" o "cubre con agua" sin declararlo en "ingredients"; escribe en su lugar "añade el agua" o "añade el caldo" (excepto el agua fija en el vaso para cocción al vapor en Varoma, donde sí puedes indicar "Pon 500 ml de agua en el vaso").\n' +
             '- CONSEJO COHERENTE ("applianceTip"): El campo "applianceTip" debe ser 100 % coherente con el utensilio elegido para esta receta (consejo específico para Thermomix si se cocina en Thermomix; evita mezclar consejos de sartén o vitrocerámica en platos de Thermomix).\n' +
             (userHint ? '- Indicación adicional del usuario: ' + userHint + '\n' : '') +
             '- Catálogo base (usa sus productId exactos siempre que encajen): ' + catalogSummary + '\n' +
@@ -4913,9 +4957,22 @@
           var normIng = normalizeText(ingName);
           if (!normIng) return null;
           var list = customProducts || products;
+          if (isWaterName(normIng)) {
+            for (var w = 0; w < list.length; w++) {
+              if (list[w].id === 'p_agua' || isWaterName(normalizeText(list[w].name))) {
+                return list[w];
+              }
+            }
+          }
+          for (var e = 0; e < list.length; e++) {
+            if (normalizeText(list[e].name) === normIng) {
+              return list[e];
+            }
+          }
           for (var i = 0; i < list.length; i++) {
+            if (isExcludedFromShopping(list[i])) continue;
             var pNorm = normalizeText(list[i].name);
-            if (pNorm === normIng || pNorm.indexOf(normIng) !== -1 || normIng.indexOf(pNorm) !== -1) {
+            if (pNorm.indexOf(normIng) !== -1 || normIng.indexOf(pNorm) !== -1) {
               return list[i];
             }
           }
@@ -5348,6 +5405,7 @@
                 antiRepeatBlock +
                 weekTmPriorityRule +
                 '- TIEMPOS Y TEMPERATURAS EXACTOS EN COCCIÓN (OBLIGATORIO): En "steps" (y en "applianceTip") indica SIEMPRE tiempos concretos y potencia/temperatura de cocción. Si la receta usa Olla Lenta, especifica SIEMPRE el tiempo estimado en horas y el modo exacto (ej.: "Cocina 6 horas en BAJA o 3 horas en ALTA"), detallando además el tiempo de cada fase si algún ingrediente se añade al final; PROHIBIDO escribir expresiones vagas como "durante varias horas", "a fuego lento un rato" o "hasta que esté hecho" sin horas. Si usa Airfryer, Horno o Cocina básica (vitro/fuegos/microondas), indica siempre minutos y temperatura en °C o intensidad de fuego (ej.: "15 minutos a 185°C").\n' +
+            '- LÍQUIDOS EXACTOS EN INGREDIENTES (OBLIGATORIO): Si la receta necesita agua o caldo para cocinar (guisos, cremas, sopas, arroces, olla lenta o Thermomix), inclúyelos SIEMPRE en "ingredients" con sus ml exactos para 1 adulto usando productId "p_agua" (Agua, 0 €, oculta en lista de compra) o "p_caldo_pollo" (Caldo de pollo o verduras). PROHIBIDO escribir en "steps" expresiones vagas como "añade un poco de agua o caldo", "un chorrito de agua", "agua abundante" o "cubre con agua" sin declararlo en "ingredients"; escribe en su lugar "añade el agua" o "añade el caldo" (excepto el agua fija en el vaso para cocción al vapor en Varoma, donde sí puedes indicar "Pon 500 ml de agua en el vaso").\n' +
                 '- CONSEJO COHERENTE ("applianceTip"): En cada plato, el campo "applianceTip" debe ser 100 % coherente con el utensilio usado en esa receta (consejo específico para Thermomix si se cocina en Thermomix; no pongas consejos de sartén o vitrocerámica en platos de Thermomix).\n' +
                 '- Catálogo de productos base (usa sus IDs exactos en productId siempre que encajen): ' + catalogSummary + '\n' +
                 webInspirationBlock +
@@ -5823,6 +5881,7 @@
             '- En "recipe", respeta estrictamente las dietas, alergias, alimentos vetados y electrodomésticos indicados.\n' +
             chatTmRule +
             '- TIEMPOS Y TEMPERATURAS EXACTOS EN COCCIÓN (OBLIGATORIO): En "steps" (y en "applianceTip") indica SIEMPRE tiempos concretos y potencia/temperatura de cocción. Si la receta usa Olla Lenta, especifica SIEMPRE el tiempo estimado en horas y el modo exacto (ej.: "Cocina 6 horas en BAJA o 3 horas en ALTA"), detallando además el tiempo de cada fase si algún ingrediente se añade al final; PROHIBIDO escribir expresiones vagas como "durante varias horas", "a fuego lento un rato" o "hasta que esté hecho" sin horas. Si usa Airfryer, Horno o Cocina básica (vitro/fuegos/microondas), indica siempre minutos y temperatura en °C o intensidad de fuego (ej.: "15 minutos a 185°C").\n' +
+            '- LÍQUIDOS EXACTOS EN INGREDIENTES (OBLIGATORIO): Si la receta necesita agua o caldo para cocinar (guisos, cremas, sopas, arroces, olla lenta o Thermomix), inclúyelos SIEMPRE en "ingredients" con sus ml exactos para 1 adulto usando productId "p_agua" (Agua, 0 €, oculta en lista de compra) o "p_caldo_pollo" (Caldo de pollo o verduras). PROHIBIDO escribir en "steps" expresiones vagas como "añade un poco de agua o caldo", "un chorrito de agua", "agua abundante" o "cubre con agua" sin declararlo en "ingredients"; escribe en su lugar "añade el agua" o "añade el caldo" (excepto el agua fija en el vaso para cocción al vapor en Varoma, donde sí puedes indicar "Pon 500 ml de agua en el vaso").\n' +
             '- CONSEJO COHERENTE ("applianceTip"): coherente con el utensilio elegido para esta receta.';
 
           callGeminiApi(
