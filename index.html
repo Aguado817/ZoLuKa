@@ -967,8 +967,109 @@
         });
       }
 
+      // =========================================================================
+      // MEMORIA ANTI-REPETICIÓN (3 SEMANAS) Y ROTACIÓN DE TEMPORADA
+      // =========================================================================
+      var HISTORY_STORAGE_KEY = 'zoluka_recent_history_v1';
+      var HISTORY_WEEKS_LIMIT = 3;
+      var STORAGE_WEB_INSPIRATION_KEY = 'zoluka_use_web_inspiration_v1';
+
+      function loadRecentHistory() {
+        try {
+          var raw = window.localStorage.getItem(HISTORY_STORAGE_KEY);
+          var parsed = raw ? JSON.parse(raw) : [];
+          return Array.isArray(parsed) ? parsed : [];
+        } catch (eHist) {
+          return [];
+        }
+      }
+
+      function collectPlanDishTitles(planObj, recipeLookup, daysArr) {
+        if (!planObj || !recipeLookup) return [];
+        var seen = {};
+        var titles = [];
+        var keys = Array.isArray(daysArr) && daysArr.length > 0 ? daysArr : Object.keys(planObj);
+        for (var i = 0; i < keys.length; i++) {
+          var dayObj = planObj[keys[i]];
+          if (!dayObj) continue;
+          var slotNames = ['Comida', 'Cena'];
+          for (var s = 0; s < slotNames.length; s++) {
+            var ids = getSlotRecipeIds(dayObj, slotNames[s]);
+            for (var j = 0; j < ids.length; j++) {
+              var rec = recipeLookup[ids[j]];
+              if (rec && rec.title) {
+                var cleanTitle = String(rec.title).trim();
+                var normKey = normalizeText(cleanTitle);
+                if (normKey && !seen[normKey]) {
+                  seen[normKey] = true;
+                  titles.push(cleanTitle);
+                }
+              }
+            }
+          }
+        }
+        return titles;
+      }
+
+      function savePlanToHistory(planObj, recipeLookup, daysArr) {
+        var uniqueTitles = collectPlanDishTitles(planObj, recipeLookup, daysArr);
+        if (uniqueTitles.length === 0) return;
+        var history = loadRecentHistory();
+        var entry = { date: new Date().toISOString(), dishes: uniqueTitles };
+        var updated = [entry].concat(history).slice(0, HISTORY_WEEKS_LIMIT);
+        try {
+          window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(updated));
+        } catch (eSaveHist) {}
+      }
+
+      function getRecentDishNames(currentPlanObj, currentRecipeLookup, currentDaysArr) {
+        var history = loadRecentHistory();
+        var seen = {};
+        var combined = [];
+        var currentTitles = collectPlanDishTitles(currentPlanObj, currentRecipeLookup, currentDaysArr);
+        for (var c = 0; c < currentTitles.length; c++) {
+          var ck = normalizeText(currentTitles[c]);
+          if (ck && !seen[ck]) {
+            seen[ck] = true;
+            combined.push(currentTitles[c]);
+          }
+        }
+        for (var hIdx = 0; hIdx < history.length; hIdx++) {
+          var dishes = history[hIdx] && Array.isArray(history[hIdx].dishes) ? history[hIdx].dishes : [];
+          for (var d = 0; d < dishes.length; d++) {
+            var title = String(dishes[d] || '').trim();
+            var dk = normalizeText(title);
+            if (dk && !seen[dk]) {
+              seen[dk] = true;
+              combined.push(title);
+            }
+          }
+        }
+        return combined;
+      }
+
+      function getSeasonVarietyHint() {
+        var month = new Date().getMonth();
+        var seasonText =
+          month === 11 || month === 0 || month === 1
+            ? 'invierno (coliflor, brócoli, alcachofas, puerro, acelgas, calabaza, legumbres de cuchara, pescado azul y blanco)'
+            : month === 2 || month === 3 || month === 4
+              ? 'primavera (espárragos, guisantes, judías verdes, habas, calabacín, merluza, caballa)'
+              : month === 5 || month === 6 || month === 7
+                ? 'verano (tomate, pimiento, berenjena, pepino, gazpachos, salteados frescos, bonito, sardinas)'
+                : 'otoño (setas, boniato, calabaza, espinacas, repollo, guisos suaves, dorada, bacalao)';
+        var styles = [
+          'cocina tradicional española casera variada',
+          'cocina mediterránea con legumbres, pescados variados y verduras asadas',
+          'guisos ligeros, salteados aromáticos y platos de cuchara poco habituales',
+          'recetas familiares españolas creativas evitando los tópicos repetitivos de siempre'
+        ];
+        var stylePick = styles[Math.floor(Math.random() * styles.length)];
+        return 'Temporada actual: ' + seasonText + '. Enfoque de variedad: ' + stylePick + '.';
+      }
+
       // Llamada a gemini-3.5-flash-lite con reintento ante 503/429 y respaldo en 404
-      function callGeminiApi(partsArray, rawApiKey, systemInstructionText, onRetryCallback) {
+      function callGeminiApi(partsArray, rawApiKey, systemInstructionText, onRetryCallback, options) {
         var cleanKey = cleanApiKey(rawApiKey);
         if (!cleanKey) {
           return Promise.reject(new Error('No has guardado ninguna API Key de Gemini en Configuración.'));
@@ -976,7 +1077,7 @@
 
         var systemText =
           systemInstructionText ||
-          'Eres ZoLuKa Chef IA, experto en planificación semanal, ahorro en la compra y cocina española. Responde siempre en español claro y bien estructurado. Respeta estrictamente las dietas activas, alergias y alimentos vetados.';
+          'Eres Chef ZoLuKa, experto en planificación semanal, ahorro en la compra y cocina española. Responde siempre en español claro y bien estructurado. Respeta estrictamente las dietas activas, alergias y alimentos vetados.';
 
         var modelsToTry = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
 
@@ -984,6 +1085,9 @@
           contents: [{ role: 'user', parts: partsArray }],
           systemInstruction: { parts: [{ text: systemText }] }
         };
+        if (options && typeof options.temperature === 'number') {
+          bodyPayload.generationConfig = { temperature: options.temperature };
+        }
 
         var maxRetries = 2;
 
@@ -1033,14 +1137,20 @@
                   throw new Error('Error ' + resp.status + ': ' + errMsg);
                 }
 
-                var outputText =
+                var partsList =
                   json &&
                   json.candidates &&
                   json.candidates[0] &&
                   json.candidates[0].content &&
-                  json.candidates[0].content.parts &&
-                  json.candidates[0].content.parts[0] &&
-                  json.candidates[0].content.parts[0].text;
+                  Array.isArray(json.candidates[0].content.parts)
+                    ? json.candidates[0].content.parts
+                    : [];
+                var outputText = partsList
+                  .map(function (pt) {
+                    return pt && pt.text ? pt.text : '';
+                  })
+                  .join('')
+                  .trim();
 
                 if (!outputText) {
                   throw new Error('La API respondió sin contenido de texto.');
@@ -1051,6 +1161,107 @@
         }
 
         return attemptRequest(0, 0);
+      }
+
+      // Búsqueda de recetas reales en internet mediante Google Search Grounding de Gemini
+      function callGeminiWebSearch(promptText, rawApiKey, onRetryCallback) {
+        var cleanKey = cleanApiKey(rawApiKey);
+        if (!cleanKey) {
+          return Promise.reject(new Error('No has guardado ninguna API Key de Gemini en Configuración.'));
+        }
+
+        var modelsToTry = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+        var bodyPayload = {
+          contents: [{ role: 'user', parts: [{ text: promptText }] }],
+          tools: [{ google_search: {} }],
+          generationConfig: { temperature: 0.9 }
+        };
+        var maxRetries = 1;
+
+        function attemptWebRequest(modelIndex, retryCount) {
+          var modelName = modelsToTry[modelIndex];
+          var url =
+            'https://generativelanguage.googleapis.com/v1beta/models/' +
+            modelName +
+            ':generateContent?key=' +
+            encodeURIComponent(cleanKey);
+
+          return fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(bodyPayload)
+          })
+            .catch(function (netErr) {
+              throw new Error(
+                'Error de red en la búsqueda web: ' +
+                  (netErr && netErr.message ? netErr.message : 'Verifica tu conexión.')
+              );
+            })
+            .then(function (resp) {
+              return resp.text().then(function (rawText) {
+                var json = null;
+                try {
+                  json = JSON.parse(rawText);
+                } catch (eJson) {}
+
+                if (!resp.ok) {
+                  if ((resp.status === 404 || resp.status === 400) && modelIndex + 1 < modelsToTry.length) {
+                    return attemptWebRequest(modelIndex + 1, 0);
+                  }
+                  if ((resp.status === 503 || resp.status === 429) && retryCount < maxRetries) {
+                    if (typeof onRetryCallback === 'function') {
+                      onRetryCallback(retryCount + 1, maxRetries);
+                    }
+                    return waitMs(1800).then(function () {
+                      return attemptWebRequest(modelIndex, retryCount + 1);
+                    });
+                  }
+                  var errMsg =
+                    json && json.error && json.error.message
+                      ? json.error.message
+                      : rawText || resp.statusText || 'Búsqueda web no disponible';
+                  throw new Error('Error ' + resp.status + ': ' + errMsg);
+                }
+
+                var cand = json && json.candidates && json.candidates[0];
+                var partsList =
+                  cand && cand.content && Array.isArray(cand.content.parts)
+                    ? cand.content.parts
+                    : [];
+                var outputText = partsList
+                  .map(function (pt) {
+                    return pt && pt.text ? pt.text : '';
+                  })
+                  .join('\n')
+                  .trim();
+
+                var rawChunks =
+                  cand &&
+                  cand.groundingMetadata &&
+                  Array.isArray(cand.groundingMetadata.groundingChunks)
+                    ? cand.groundingMetadata.groundingChunks
+                    : [];
+                var sources = [];
+                var seenUri = {};
+                for (var c = 0; c < rawChunks.length; c++) {
+                  var webObj = rawChunks[c] && rawChunks[c].web;
+                  var uri = webObj && webObj.uri ? String(webObj.uri).trim() : '';
+                  var title = webObj && webObj.title ? String(webObj.title).trim() : 'Receta web';
+                  if (uri && /^https?:\/\//i.test(uri) && !seenUri[uri]) {
+                    seenUri[uri] = true;
+                    sources.push({ title: title, uri: uri });
+                  }
+                }
+
+                if (!outputText) {
+                  throw new Error('La búsqueda web no devolvió resultados de texto.');
+                }
+                return { text: outputText, sources: sources };
+              });
+            });
+        }
+
+        return attemptWebRequest(0, 0);
       }
 
       function parseTicketLinesLocal(rawText) {
@@ -1277,7 +1488,7 @@
         var timerDone = _timerDone[0];
         var setTimerDone = _timerDone[1];
 
-        // Generación directa de menú semanal con Chef IA
+        // Generación directa de menú semanal con Chef ZoLuKa + Inspiración web
         var _aiWeekGenerating = useState(false);
         var aiWeekGenerating = _aiWeekGenerating[0];
         var setAiWeekGenerating = _aiWeekGenerating[1];
@@ -1286,10 +1497,48 @@
         var aiWeekStatus = _aiWeekStatus[0];
         var setAiWeekStatus = _aiWeekStatus[1];
 
-        // Modal secundario Chef IA (consultas libres)
+        var _useWebInspiration = useState(function () {
+          try {
+            return window.localStorage.getItem(STORAGE_WEB_INSPIRATION_KEY) === 'true';
+          } catch (eWi) {
+            return false;
+          }
+        });
+        var useWebInspiration = _useWebInspiration[0];
+        var setUseWebInspiration = _useWebInspiration[1];
+
+        var _webNotice = useState('');
+        var webNotice = _webNotice[0];
+        var setWebNotice = _webNotice[1];
+
+        // Modal secundario Chef ZoLuKa (consultas libres + buscador web de recetas)
         var _aiModalOpen = useState(false);
         var aiModalOpen = _aiModalOpen[0];
         var setAiModalOpen = _aiModalOpen[1];
+
+        var _aiModalMode = useState('chat');
+        var aiModalMode = _aiModalMode[0];
+        var setAiModalMode = _aiModalMode[1];
+
+        var _webSearchQuery = useState('');
+        var webSearchQuery = _webSearchQuery[0];
+        var setWebSearchQuery = _webSearchQuery[1];
+
+        var _webSearchResults = useState([]);
+        var webSearchResults = _webSearchResults[0];
+        var setWebSearchResults = _webSearchResults[1];
+
+        var _webSearchLoading = useState(false);
+        var webSearchLoading = _webSearchLoading[0];
+        var setWebSearchLoading = _webSearchLoading[1];
+
+        var _webSearchError = useState('');
+        var webSearchError = _webSearchError[0];
+        var setWebSearchError = _webSearchError[1];
+
+        var _importingWebIdx = useState(null);
+        var importingWebIdx = _importingWebIdx[0];
+        var setImportingWebIdx = _importingWebIdx[1];
 
         var _aiPrompt = useState('');
         var aiPrompt = _aiPrompt[0];
@@ -2341,6 +2590,11 @@
           var usageCount = {};
           var lastRecipeId = '';
           var THERMOMIX_TARGET_RATIO = 0.7;
+          var recentTitlesList = getRecentDishNames(weeklyPlan, resolvedRecipeMap, daysOfWeek);
+          var recentTitleMap = {};
+          for (var rt = 0; rt < recentTitlesList.length; rt++) {
+            recentTitleMap[normalizeText(recentTitlesList[rt])] = true;
+          }
           var hasThermomixActive = selectedAppliances.indexOf('Thermomix') !== -1;
           var otherAppliancesActive = selectedAppliances.filter(function (a) {
             return a !== 'Thermomix';
@@ -2455,6 +2709,7 @@
               }
               var usedCnt = usageCount[cand.id] || 0;
               if (usedCnt >= 2) sc -= usedCnt * 1.8;
+              if (recentTitleMap[normalizeText(cand.title)]) sc -= 4.5;
               sc += getThermomixScoreBonus(cand, nextPlan);
 
               if (sc > bestSecondScore) {
@@ -2511,6 +2766,7 @@
                 if (candidate.id === lastRecipeId) score -= 6.0;
                 var timesUsed = usageCount[candidate.id] || 0;
                 if (timesUsed >= 2) score -= timesUsed * 2.5;
+                if (recentTitleMap[normalizeText(candidate.title)]) score -= 4.5;
 
                 if (menuFocus === 'carnes' && candidate.focus === 'carnes') score += 2.5;
                 if (menuFocus === 'verduras' && candidate.focus === 'verduras') score += 2.8;
@@ -2728,6 +2984,7 @@
           setWeekStartDay(todayIdx);
           setWeeklyPlan(nextPlan);
           persistAll({ weekStartDay: todayIdx, weeklyPlan: nextPlan });
+          savePlanToHistory(nextPlan, resolvedRecipeMap, freshDays);
           if (finalMetrics.totalCost <= activeBudget) {
             notify(
               'Menú generado desde hoy (' +
@@ -2924,6 +3181,11 @@
                     allergens: aiAllergens,
                     appliances: selectedAppliances.slice(),
                     applianceTip: mealData.applianceTip || 'Propuesta generada por Chef ZoLuKa.',
+                    sourceName: mealData.sourceName ? String(mealData.sourceName).trim() : '',
+                    sourceUrl:
+                      mealData.sourceUrl && /^https?:\/\//i.test(String(mealData.sourceUrl).trim())
+                        ? String(mealData.sourceUrl).trim()
+                        : '',
                     ingredients: mappedIngredients,
                     steps:
                       Array.isArray(mealData.steps) && mealData.steps.length > 0
@@ -3066,7 +3328,12 @@
           var freshDays = getDynamicWeekDays(todayIdx);
 
           setAiWeekGenerating(true);
-          setAiWeekStatus('Chef ZoLuKa diseñando tu semana desde ' + freshDays[0] + '...');
+          setWebNotice('');
+          setAiWeekStatus(
+            useWebInspiration
+              ? 'Buscando recetas reales en internet para tu semana...'
+              : 'Chef ZoLuKa diseñando tu semana desde ' + freshDays[0] + '...'
+          );
 
           var catalogSummary = products
             .map(function (p) {
@@ -3118,48 +3385,108 @@
               ? '"nutrition":{"adult":{"calories":640,"protein":40,"carbs":60,"fat":22,"fiber":7},"child":{"calories":385,"protein":24,"carbs":36,"fat":13,"fiber":4}}'
               : '"nutrition":{"adult":{"calories":640,"protein":40,"carbs":60,"fat":22,"fiber":7}}';
 
-          var jsonWeekPrompt =
-            'Genera un menú semanal completo en español de 7 días empezando HOY (' + freshDays.join(', ') + ') con Comida y Cena.\n' +
-            'REGLAS ESTRICTAS DE RACIÓN BASE, CALORÍAS, 1–2 PLATOS, PRESUPUESTO Y SEGURIDAD:\n' +
-            '- RACIÓN BASE OBLIGATORIA (MUY IMPORTANTE): Diseña SIEMPRE cada receta con cantidades de ingredientes en crudo para EXACTAMENTE 1 ADULTO. NO multipliques las cantidades por la familia: ZoLuKa multiplicará automáticamente cada receta por ' + currentServings.toFixed(1) + ' raciones equivalentes (' + dinersLabel + ').\n' +
-            '- Presupuesto semanal máximo ESTRICTO para toda la familia (' + dinersLabel + '): ' + activeBudget + ' €. Ten en cuenta este presupuesto total al elegir ingredientes económicos y reutilizables entre días (los productos envasados se cobran por envases completos).\n' +
-            '- OBJETIVO CALÓRICO DIARIO OBLIGATORIO (para 1 adulto en gramos reales en crudo): cada Comida debe sumar entre 600 y 700 kcal/adulto y cada Cena entre 400 y 600 kcal/adulto, sumando entre 1.000 y 1.300 kcal/adulto/día (55%–65% de 1.800–2.000 kcal, dejando margen para desayuno, merienda, postre y pan). Logra esas calorías con gramos REALES en crudo de los ingredientes (ej. 150–200 g carne/pescado + 80–100 g arroz/pasta/quinoa o 200–250 g patata/legumbre + verdura + 10–15 ml AOVE para 1 adulto).\n' +
-            '- 1 O 2 PLATOS POR TURNO: Cada turno ("Comida" o "Cena") puede ser UN objeto de plato único completo O un ARRAY de 2 platos complementarios ([plato1, plato2], por ejemplo 1º crema/ensalada/verdura + 2º proteína con guarnición) cuando con un solo plato no se alcance cómodamente el rango calórico.\n' +
-            '- APROVECHAMIENTO DE SOBRANTES: Reutiliza ingredientes entre días para ahorrar, pero aprovechar un envase abierto NUNCA puede reducir la ración por debajo del objetivo calórico; si sobra poca cantidad, completa el turno con más cantidad, una guarnición energética real (arroz, patata, pasta, legumbre, quinoa, aguacate, huevo, AOVE) o un 2º plato complementario.\n' +
-            '- PRECIO REALISTA: Incluye en cada ingrediente el campo "estimatedPrice" con el precio orientativo realista de supermercado en España en euros (número, ej. 2.40).\n' +
-            '- NUTRICIÓN POR INGREDIENTE: Incluye opcionalmente en cada ingrediente "nutritionPer100": {"kcal":115,"protein":22,"carbs":0,"fat":2.5,"fiber":0} por 100 g (si unit="g"), 100 ml (si unit="ml") o 1 unidad (si unit="ud").\n' +
-            '- PASOS SIN CANTIDADES FIJAS: En "steps" describe la preparación sin incluir cantidades numéricas exactas (g, ml, uds), ya que figuran en "ingredients".\n' +
-            '- INFORMACIÓN NUTRICIONAL OBLIGATORIA: Incluye en cada plato "nutrition" por ración de adulto' + (hasSmallKids ? ' y por ración infantil' : '') + '.\n' +
-            '- Despensa inicial a aprovechar: ' + pantryText + '\n' +
-            '- Enfoque del menú: ' + menuFocus + '\n' +
-            '- Dietas y preferencias: ' + (selectedDiets.join(', ') || 'Ninguna') + '\n' +
-            '- Alergias e intolerancias PROHIBIDAS: ' + (selectedAllergens.join(', ') || 'Ninguna') + '\n' +
-            '- Alimentos vetados PROHIBIDOS: ' + (bannedList.join(', ') || 'Ninguno') + '\n' +
-            '- Electrodomésticos disponibles: ' + (selectedAppliances.join(', ') || 'Horno / Vitro') + '\n' +
-            weekTmPriorityRule +
-            '- CONSEJO COHERENTE ("applianceTip"): En cada plato, el campo "applianceTip" debe ser 100 % coherente con el utensilio usado en esa receta (consejo específico para Thermomix si se cocina en Thermomix; no pongas consejos de sartén o vitrocerámica en platos de Thermomix).\n' +
-            '- Catálogo de productos base (usa sus IDs exactos en productId siempre que encajen): ' + catalogSummary + '\n\n' +
-            'DEVUELVE EXCLUSIVAMENTE UN OBJETO JSON VÁLIDO (sin markdown ni texto extra) con los 7 días exactos (' + freshDays.join(', ') + '):\n' +
-            '{\n' +
-            '  "semana": {\n' +
-            '    "' + freshDays[0] + '": {\n' +
-            '      "Comida": {"title":"Pollo al horno con patatas y brócoli","prepTime":25,"calories":640,' + nutritionSchemaExample + ',"category":"Carnes y Aves","allergens":[],"applianceTip":"Consejo corto","ingredients":[{"productId":"p_pollo","name":"Pechuga de pollo fileteada","qty":200,"unit":"g","packaged":true,"estimatedPrice":3.95},{"productId":"p_patatas","name":"Patata para freír/cocer","qty":250,"unit":"g","packaged":false,"estimatedPrice":1.35},{"productId":"p_brocoli","name":"Brócoli fresco","qty":120,"unit":"g","packaged":false,"estimatedPrice":2.98},{"productId":"p_aceite_oliva","name":"Aceite de oliva virgen extra","qty":15,"unit":"ml","packaged":true,"estimatedPrice":8.95}],"steps":["Paso 1","Paso 2"]},\n' +
-            '      "Cena": [\n' +
-            '        {"title":"Crema suave de calabacín","prepTime":20,"calories":200,' + nutritionSchemaExample + ',"category":"Verduras y Cremas","allergens":[],"applianceTip":"Consejo corto","ingredients":[{"productId":"p_calabacin","name":"Calabacín verde","qty":200,"unit":"g","packaged":false,"estimatedPrice":2.10},{"productId":"p_patatas","name":"Patata para freír/cocer","qty":100,"unit":"g","packaged":false,"estimatedPrice":1.35},{"productId":"p_aceite_oliva","name":"Aceite de oliva virgen extra","qty":10,"unit":"ml","packaged":true,"estimatedPrice":8.95}],"steps":["Paso 1","Paso 2"]},\n' +
-            '        {"title":"Tortilla francesa con tomate","prepTime":10,"calories":290,' + nutritionSchemaExample + ',"category":"Lácteos y Huevos","allergens":["Huevo"],"applianceTip":"Consejo corto","ingredients":[{"productId":"p_huevos","name":"Huevos camperos L (12 uds)","qty":2,"unit":"ud","packaged":true,"estimatedPrice":2.85},{"productId":"p_tomate_fresco","name":"Tomate maduro","qty":120,"unit":"g","packaged":false,"estimatedPrice":2.25},{"productId":"p_aceite_oliva","name":"Aceite de oliva virgen extra","qty":10,"unit":"ml","packaged":true,"estimatedPrice":8.95}],"steps":["Paso 1","Paso 2"]}\n' +
-            '      ]\n' +
-            '    }\n' +
-            '  }\n' +
-            '}';
+          var recentDishes = getRecentDishNames(weeklyPlan, resolvedRecipeMap, daysOfWeek).slice(0, 45);
+          var seasonHint = getSeasonVarietyHint();
+          var antiRepeatBlock =
+            (recentDishes.length > 0
+              ? '- ANTI-REPETICIÓN ESTRICTA (3 SEMANAS): PROHIBIDO repetir cualquiera de estos platos ya cocinados recientemente: ' +
+                recentDishes.join(', ') +
+                '.\n'
+              : '') +
+            '- VARIEDAD REAL: NO repitas el mismo ingrediente proteico principal dos días seguidos ni recurras siempre a los mismos 10 platos típicos. ' +
+            seasonHint +
+            '\n';
 
-          callGeminiApi(
-            [{ text: jsonWeekPrompt }],
-            geminiKey,
-            'Eres ZoLuKa Chef IA. Responde exclusivamente con JSON válido sin bloques de código markdown.',
-            function (attempt, maxR) {
-              setAiWeekStatus('Servidor ocupado, reintentando automáticamente (' + attempt + '/' + maxR + ')...');
-            }
-          )
+          var webStepPromise = useWebInspiration
+            ? callGeminiWebSearch(
+                'Busca en webs de cocina en español (Directo al Paladar, Velocidad Cuchara, El Comidista, RecetasGratis, Cookpad España, etc.) 14 recetas reales, variadas y caseras para una semana completa en España (7 comidas y 7 cenas).\n' +
+                  'Enfoque del menú: ' + menuFocus + '\n' +
+                  'Dietas: ' + (selectedDiets.join(', ') || 'Ninguna') + '\n' +
+                  'Alergias PROHIBIDAS: ' + (selectedAllergens.join(', ') || 'Ninguna') + '\n' +
+                  'Alimentos vetados PROHIBIDOS: ' + (bannedList.join(', ') || 'Ninguno') + '\n' +
+                  (hasThermomixActive ? 'Prioriza en torno a un 70 % recetas compatibles con Thermomix.\n' : '') +
+                  antiRepeatBlock +
+                  'Devuelve una lista numerada del 1 al 14 indicando: Turno (Comida/Cena), Nombre real de la receta, ingredientes clave y nombre de la web fuente.',
+                geminiKey,
+                function (attempt, maxR) {
+                  setAiWeekStatus('Buscando recetas online, reintentando (' + attempt + '/' + maxR + ')...');
+                }
+              )
+                .then(function (webRes) {
+                  var sourceLines = (webRes.sources || [])
+                    .slice(0, 15)
+                    .map(function (s, idx) {
+                      return '[' + (idx + 1) + '] ' + s.title + ' -> ' + s.uri;
+                    })
+                    .join('\n');
+                  return (
+                    '\nINSPIRACIÓN WEB REAL (basa los platos de la semana en estas recetas reales encontradas en internet, adaptando cantidades a 1 adulto, calorías, alergias, vetados, presupuesto y utensilios activos):\n' +
+                    webRes.text +
+                    (sourceLines
+                      ? '\nFUENTES WEB VERIFICADAS (asigna "sourceName" y "sourceUrl" usando solo estas URLs exactas cuando corresponda, o deja cadena vacía si no aplica):\n' +
+                        sourceLines +
+                        '\n'
+                      : '\n')
+                  );
+                })
+                .catch(function () {
+                  setWebNotice(
+                    'Búsqueda web temporalmente no disponible (límite o conexión). Menú generado con Chef ZoLuKa y filtro anti-repetición de 3 semanas.'
+                  );
+                  return '';
+                })
+            : Promise.resolve('');
+
+          webStepPromise
+            .then(function (webInspirationBlock) {
+              setAiWeekStatus('Chef ZoLuKa adaptando tu semana desde ' + freshDays[0] + '...');
+
+              var jsonWeekPrompt =
+                'Genera un menú semanal completo en español de 7 días empezando HOY (' + freshDays.join(', ') + ') con Comida y Cena.\n' +
+                'REGLAS ESTRICTAS DE RACIÓN BASE, CALORÍAS, 1–2 PLATOS, PRESUPUESTO, VARIEDAD Y SEGURIDAD:\n' +
+                '- RACIÓN BASE OBLIGATORIA (MUY IMPORTANTE): Diseña SIEMPRE cada receta con cantidades de ingredientes en crudo para EXACTAMENTE 1 ADULTO. NO multipliques las cantidades por la familia: ZoLuKa multiplicará automáticamente cada receta por ' + currentServings.toFixed(1) + ' raciones equivalentes (' + dinersLabel + ').\n' +
+                '- Presupuesto semanal máximo ESTRICTO para toda la familia (' + dinersLabel + '): ' + activeBudget + ' €. Ten en cuenta este presupuesto total al elegir ingredientes económicos y reutilizables entre días (los productos envasados se cobran por envases completos).\n' +
+                '- OBJETIVO CALÓRICO DIARIO OBLIGATORIO (para 1 adulto en gramos reales en crudo): cada Comida debe sumar entre 600 y 700 kcal/adulto y cada Cena entre 400 y 600 kcal/adulto, sumando entre 1.000 y 1.300 kcal/adulto/día (55%–65% de 1.800–2.000 kcal, dejando margen para desayuno, merienda, postre y pan). Logra esas calorías con gramos REALES en crudo de los ingredientes (ej. 150–200 g carne/pescado + 80–100 g arroz/pasta/quinoa o 200–250 g patata/legumbre + verdura + 10–15 ml AOVE para 1 adulto).\n' +
+                '- 1 O 2 PLATOS POR TURNO: Cada turno ("Comida" o "Cena") puede ser UN objeto de plato único completo O un ARRAY de 2 platos complementarios ([plato1, plato2], por ejemplo 1º crema/ensalada/verdura + 2º proteína con guarnición) cuando con un solo plato no se alcance cómodamente el rango calórico.\n' +
+                '- APROVECHAMIENTO DE SOBRANTES: Reutiliza ingredientes entre días para ahorrar, pero aprovechar un envase abierto NUNCA puede reducir la ración por debajo del objetivo calórico; si sobra poca cantidad, completa el turno con más cantidad, una guarnición energética real (arroz, patata, pasta, legumbre, quinoa, aguacate, huevo, AOVE) o un 2º plato complementario.\n' +
+                '- PRECIO REALISTA: Incluye en cada ingrediente el campo "estimatedPrice" con el precio orientativo realista de supermercado en España en euros (número, ej. 2.40).\n' +
+                '- NUTRICIÓN POR INGREDIENTE: Incluye opcionalmente en cada ingrediente "nutritionPer100": {"kcal":115,"protein":22,"carbs":0,"fat":2.5,"fiber":0} por 100 g (si unit="g"), 100 ml (si unit="ml") o 1 unidad (si unit="ud").\n' +
+                '- PASOS SIN CANTIDADES FIJAS: En "steps" describe la preparación sin incluir cantidades numéricas exactas (g, ml, uds), ya que figuran en "ingredients".\n' +
+                '- INFORMACIÓN NUTRICIONAL OBLIGATORIA: Incluye en cada plato "nutrition" por ración de adulto' + (hasSmallKids ? ' y por ración infantil' : '') + '.\n' +
+                '- Despensa inicial a aprovechar: ' + pantryText + '\n' +
+                '- Enfoque del menú: ' + menuFocus + '\n' +
+                '- Dietas y preferencias: ' + (selectedDiets.join(', ') || 'Ninguna') + '\n' +
+                '- Alergias e intolerancias PROHIBIDAS: ' + (selectedAllergens.join(', ') || 'Ninguna') + '\n' +
+                '- Alimentos vetados PROHIBIDOS: ' + (bannedList.join(', ') || 'Ninguno') + '\n' +
+                '- Electrodomésticos disponibles: ' + (selectedAppliances.join(', ') || 'Horno / Vitro') + '\n' +
+                antiRepeatBlock +
+                weekTmPriorityRule +
+                '- CONSEJO COHERENTE ("applianceTip"): En cada plato, el campo "applianceTip" debe ser 100 % coherente con el utensilio usado en esa receta (consejo específico para Thermomix si se cocina en Thermomix; no pongas consejos de sartén o vitrocerámica en platos de Thermomix).\n' +
+                '- Catálogo de productos base (usa sus IDs exactos en productId siempre que encajen): ' + catalogSummary + '\n' +
+                webInspirationBlock +
+                '\nDEVUELVE EXCLUSIVAMENTE UN OBJETO JSON VÁLIDO (sin markdown ni texto extra) con los 7 días exactos (' + freshDays.join(', ') + '):\n' +
+                '{\n' +
+                '  "semana": {\n' +
+                '    "' + freshDays[0] + '": {\n' +
+                '      "Comida": {"title":"Pollo al horno con patatas y brócoli","prepTime":25,"calories":640,' + nutritionSchemaExample + ',"category":"Carnes y Aves","allergens":[],"applianceTip":"Consejo corto","sourceName":"","sourceUrl":"","ingredients":[{"productId":"p_pollo","name":"Pechuga de pollo fileteada","qty":200,"unit":"g","packaged":true,"estimatedPrice":3.95},{"productId":"p_patatas","name":"Patata para freír/cocer","qty":250,"unit":"g","packaged":false,"estimatedPrice":1.35},{"productId":"p_brocoli","name":"Brócoli fresco","qty":120,"unit":"g","packaged":false,"estimatedPrice":2.98},{"productId":"p_aceite_oliva","name":"Aceite de oliva virgen extra","qty":15,"unit":"ml","packaged":true,"estimatedPrice":8.95}],"steps":["Paso 1","Paso 2"]},\n' +
+                '      "Cena": [\n' +
+                '        {"title":"Crema suave de calabacín","prepTime":20,"calories":200,' + nutritionSchemaExample + ',"category":"Verduras y Cremas","allergens":[],"applianceTip":"Consejo corto","sourceName":"","sourceUrl":"","ingredients":[{"productId":"p_calabacin","name":"Calabacín verde","qty":200,"unit":"g","packaged":false,"estimatedPrice":2.10},{"productId":"p_patatas","name":"Patata para freír/cocer","qty":100,"unit":"g","packaged":false,"estimatedPrice":1.35},{"productId":"p_aceite_oliva","name":"Aceite de oliva virgen extra","qty":10,"unit":"ml","packaged":true,"estimatedPrice":8.95}],"steps":["Paso 1","Paso 2"]},\n' +
+                '        {"title":"Tortilla francesa con tomate","prepTime":10,"calories":290,' + nutritionSchemaExample + ',"category":"Lácteos y Huevos","allergens":["Huevo"],"applianceTip":"Consejo corto","sourceName":"","sourceUrl":"","ingredients":[{"productId":"p_huevos","name":"Huevos camperos L (12 uds)","qty":2,"unit":"ud","packaged":true,"estimatedPrice":2.85},{"productId":"p_tomate_fresco","name":"Tomate maduro","qty":120,"unit":"g","packaged":false,"estimatedPrice":2.25},{"productId":"p_aceite_oliva","name":"Aceite de oliva virgen extra","qty":10,"unit":"ml","packaged":true,"estimatedPrice":8.95}],"steps":["Paso 1","Paso 2"]}\n' +
+                '      ]\n' +
+                '    }\n' +
+                '  }\n' +
+                '}';
+
+              return callGeminiApi(
+                [{ text: jsonWeekPrompt }],
+                geminiKey,
+                'Eres Chef ZoLuKa. Responde exclusivamente con JSON válido sin bloques de código markdown.',
+                function (attempt, maxR) {
+                  setAiWeekStatus('Servidor ocupado, reintentando automáticamente (' + attempt + '/' + maxR + ')...');
+                },
+                { temperature: 0.9 }
+              );
+            })
             .then(function (rawReply) {
               var firstState = buildAiWeekState(rawReply, freshDays, recipes, products, currentServings);
 
@@ -3202,6 +3529,7 @@
                 '), campo "nutrition", "estimatedPrice" y "steps" sin gramos fijos' +
                 retryTmReminder +
                 '.\n' +
+                antiRepeatBlock +
                 '- Catálogo base: ' +
                 catalogSummary +
                 '\n' +
@@ -3210,10 +3538,11 @@
               return callGeminiApi(
                 [{ text: calRetryPrompt }],
                 geminiKey,
-                'Eres ZoLuKa Chef IA. Responde exclusivamente con JSON válido sin bloques de código markdown.',
+                'Eres Chef ZoLuKa. Responde exclusivamente con JSON válido sin bloques de código markdown.',
                 function (attempt, maxR) {
                   setAiWeekStatus('Ajustando calorías, reintentando (' + attempt + '/' + maxR + ')...');
-                }
+                },
+                { temperature: 0.85 }
               )
                 .then(function (calReply) {
                   var calState = buildAiWeekState(calReply, freshDays, recipes, products, currentServings);
@@ -3288,6 +3617,7 @@
                 '), campo "nutrition" obligatorio, "estimatedPrice" y "nutritionPer100" en cada ingrediente, y "steps" sin gramos fijos' +
                 retryTmReminder +
                 '.\n' +
+                antiRepeatBlock +
                 'Catálogo base: ' +
                 catalogSummary +
                 '\n' +
@@ -3296,10 +3626,11 @@
               return callGeminiApi(
                 [{ text: retryPrompt }],
                 geminiKey,
-                'Eres ZoLuKa Chef IA. Responde exclusivamente con JSON válido sin bloques de código markdown.',
+                'Eres Chef ZoLuKa. Responde exclusivamente con JSON válido sin bloques de código markdown.',
                 function (attempt, maxR) {
                   setAiWeekStatus('Reajustando con Chef ZoLuKa, reintentando (' + attempt + '/' + maxR + ')...');
-                }
+                },
+                { temperature: 0.85 }
               )
                 .then(function (retryReply) {
                   var retryState = buildAiWeekState(retryReply, freshDays, recipes, products, currentServings);
@@ -3326,6 +3657,7 @@
                 recipes: finalState.updatedRecipes,
                 weeklyPlan: finalState.nextPlan
               });
+              savePlanToHistory(finalState.nextPlan, finalState.tempResolvedMap, freshDays);
 
               setAiWeekGenerating(false);
               setAiWeekStatus('');
@@ -3365,8 +3697,9 @@
             });
         }
 
-        // Modal secundario Chef ZoLuKa (consultas libres)
-        function openChefAiFreeChat(prefill) {
+        // Modal secundario Chef ZoLuKa (consultas libres + buscador web de recetas)
+        function openChefAiFreeChat(prefill, initialMode) {
+          setAiModalMode(initialMode === 'web' ? 'web' : 'chat');
           setAiPrompt(
             prefill ||
               'Sugiéreme una idea rápida de aprovechamiento para gastar los sobrantes abiertos de la despensa.'
@@ -3376,14 +3709,115 @@
           setAiStatusText('');
           setAiProposedRecipe(null);
           setAiWeekPickerOpen(false);
+          setWebSearchError('');
+          setImportingWebIdx(null);
           setAiTargetDay(daysOfWeek[0] || 'Lunes');
           setAiTargetSlot('Comida');
           setAiTargetAction('set');
           setAiModalOpen(true);
         }
 
-        function handleAskChefAi() {
-          var question = aiPrompt.trim();
+        function handleSearchWebRecipes() {
+          var q = webSearchQuery.trim();
+          if (!q) return;
+          if (!geminiKey) {
+            setWebSearchError('Guarda primero tu clave API de Gemini en Configuración.');
+            return;
+          }
+
+          setWebSearchLoading(true);
+          setWebSearchError('');
+          setWebSearchResults([]);
+          setAiError('');
+
+          var hasTm = selectedAppliances.indexOf('Thermomix') !== -1;
+          var searchPrompt =
+            'Busca en webs de cocina en español 4 recetas reales y distintas para: "' + q + '".\n' +
+            'Respeta estrictamente estas preferencias -> Dietas: ' + (selectedDiets.join(', ') || 'Ninguna') +
+            '; Alergias PROHIBIDAS: ' + (selectedAllergens.join(', ') || 'Ninguna') +
+            '; Alimentos vetados PROHIBIDOS: ' + (bannedList.join(', ') || 'Ninguno') + '.\n' +
+            (hasTm ? 'Si encajan recetas compatibles con Thermomix, inclúyelas con prioridad.\n' : '') +
+            'Devuelve EXACTAMENTE 4 líneas usando el separador exacto " | " (sin encabezados ni texto extra):\n' +
+            'NOMBRE DE LA RECETA | RESUMEN BREVE (máx. 16 palabras) | INGREDIENTES PRINCIPALES | NOMBRE DE LA WEB';
+
+          callGeminiWebSearch(searchPrompt, geminiKey)
+            .then(function (res) {
+              var rawLines = String(res.text || '')
+                .split(/\r?\n/)
+                .map(function (l) {
+                  return l.replace(/^[\-\*\d\.\)\s]+/, '').trim();
+                })
+                .filter(function (l) {
+                  return l.indexOf('|') !== -1;
+                })
+                .slice(0, 4);
+
+              if (rawLines.length === 0) {
+                throw new Error('No se encontraron recetas claras para esa búsqueda. Prueba con otros ingredientes.');
+              }
+
+              var sources = Array.isArray(res.sources) ? res.sources : [];
+              var parsedResults = rawLines.map(function (line, idx) {
+                var cols = line.split('|').map(function (c) {
+                  return String(c || '').trim();
+                });
+                var title = cols[0] || 'Receta web ' + (idx + 1);
+                var summary = cols[1] || '';
+                var keyIngredients = cols[2] || '';
+                var siteName = cols[3] || '';
+                var matchedSource = null;
+                if (siteName) {
+                  var normSite = normalizeText(siteName);
+                  for (var s = 0; s < sources.length; s++) {
+                    if (normalizeText(sources[s].title).indexOf(normSite) !== -1) {
+                      matchedSource = sources[s];
+                      break;
+                    }
+                  }
+                }
+                if (!matchedSource && sources[idx]) {
+                  matchedSource = sources[idx];
+                }
+                return {
+                  title: title,
+                  summary: summary,
+                  keyIngredients: keyIngredients,
+                  sourceName: (matchedSource && matchedSource.title) || siteName || 'Receta web',
+                  sourceUrl: (matchedSource && matchedSource.uri) || ''
+                };
+              });
+
+              setWebSearchResults(parsedResults);
+              setWebSearchLoading(false);
+            })
+            .catch(function (err) {
+              setWebSearchLoading(false);
+              setWebSearchError(
+                (err && err.message ? err.message + ' ' : '') +
+                  'No se pudo completar la búsqueda online ahora mismo. Puedes preguntar directamente en la pestaña Consulta libre.'
+              );
+            });
+        }
+
+        function handleImportWebRecipe(item, idx) {
+          if (!item) return;
+          setImportingWebIdx(idx);
+          var adaptPrompt =
+            'Adapta esta receta real encontrada en internet al formato exacto de ZoLuKa para 1 adulto (baseServings: 1), ajustándola estrictamente a mis alergias, dietas, alimentos vetados y electrodomésticos activos:\n' +
+            '- Nombre: ' + item.title + '\n' +
+            (item.summary ? '- Descripción: ' + item.summary + '\n' : '') +
+            (item.keyIngredients ? '- Ingredientes clave: ' + item.keyIngredients + '\n' : '') +
+            '- Fuente web: ' + (item.sourceName || 'Receta web') + (item.sourceUrl ? ' (' + item.sourceUrl + ')' : '') + '\n' +
+            'Incluye en "recipe" los campos "sourceName": "' + (item.sourceName || '') + '" y "sourceUrl": "' + (item.sourceUrl || '') + '".';
+
+          handleAskChefAi(adaptPrompt, {
+            sourceName: item.sourceName || '',
+            sourceUrl: item.sourceUrl || ''
+          });
+        }
+
+        function handleAskChefAi(overridePrompt, webSourceMeta) {
+          var question = (typeof overridePrompt === 'string' ? overridePrompt : aiPrompt).trim();
           if (!question) return;
 
           setAiLoading(true);
@@ -3446,7 +3880,7 @@
             '{"reply":"Texto breve y útil en español respondiendo al usuario","recipe":null}\n' +
             '- Si el usuario hace una pregunta general de cocina, técnica o duda sin pedir un plato concreto, pon "recipe": null.\n' +
             '- Si el usuario pide una idea de plato, sugerencia de comida/cena, aprovechamiento o qué cocinar con ciertos ingredientes, rellena "recipe" con este esquema exacto:\n' +
-            '  {"title":"...","mealType":"Comida","prepTime":20,"category":"...","allergens":[],"applianceTip":"...","ingredients":[{"productId":"...","name":"...","qty":150,"unit":"g","packaged":true,"estimatedPrice":2.50,"nutritionPer100":{"kcal":120,"protein":20,"carbs":2,"fat":3,"fiber":0}}],"steps":["Paso 1","Paso 2"]}\n' +
+            '  {"title":"...","mealType":"Comida","prepTime":20,"category":"...","allergens":[],"applianceTip":"...","sourceName":"","sourceUrl":"","ingredients":[{"productId":"...","name":"...","qty":150,"unit":"g","packaged":true,"estimatedPrice":2.50,"nutritionPer100":{"kcal":120,"protein":20,"carbs":2,"fat":3,"fiber":0}}],"steps":["Paso 1","Paso 2"]}\n' +
             '- RACIÓN BASE OBLIGATORIA en "recipe": cantidades de ingredientes en crudo EXACTAMENTE para 1 ADULTO (ZoLuKa escalará automáticamente a ' + currentServings.toFixed(1) + ' raciones equivalentes). No pongas gramos fijos en "steps".\n' +
             '- En "recipe", respeta estrictamente las dietas, alergias, alimentos vetados y electrodomésticos indicados.\n' +
             chatTmRule +
@@ -3455,16 +3889,18 @@
           callGeminiApi(
             [{ text: contextPrompt }],
             geminiKey,
-            'Eres ZoLuKa Chef IA. Responde exclusivamente con un objeto JSON válido {"reply":"...","recipe":null|{...}} sin bloques de código markdown.',
+            'Eres Chef ZoLuKa. Responde exclusivamente con un objeto JSON válido {"reply":"...","recipe":null|{...}} sin bloques de código markdown.',
             function (attempt, maxR) {
               setAiStatusText(
                 'Servidor ocupado, reintentando automáticamente (' + attempt + '/' + maxR + ')...'
               );
-            }
+            },
+            { temperature: 0.85 }
           )
             .then(function (rawReply) {
               setAiLoading(false);
               setAiStatusText('');
+              setImportingWebIdx(null);
 
               var parsed = null;
               try {
@@ -3577,6 +4013,16 @@
                 allergens: aiAllergens,
                 appliances: selectedAppliances.slice(),
                 applianceTip: mealData.applianceTip || 'Propuesta generada por Chef ZoLuKa.',
+                sourceName:
+                  (mealData.sourceName && String(mealData.sourceName).trim()) ||
+                  (webSourceMeta && webSourceMeta.sourceName) ||
+                  '',
+                sourceUrl:
+                  mealData.sourceUrl && /^https?:\/\//i.test(String(mealData.sourceUrl).trim())
+                    ? String(mealData.sourceUrl).trim()
+                    : webSourceMeta && webSourceMeta.sourceUrl && /^https?:\/\//i.test(String(webSourceMeta.sourceUrl).trim())
+                      ? String(webSourceMeta.sourceUrl).trim()
+                      : '',
                 ingredients: mappedIngredients,
                 steps:
                   Array.isArray(mealData.steps) && mealData.steps.length > 0
@@ -3602,6 +4048,7 @@
             .catch(function (err) {
               setAiLoading(false);
               setAiStatusText('');
+              setImportingWebIdx(null);
               setAiError(err && err.message ? err.message : 'No se pudo conectar con la API de Gemini.');
             });
         }
@@ -4320,6 +4767,67 @@
         var budgetRatio = budget > 0 ? Math.min(100, Math.round((shoppingAnalysis.totalCost / budget) * 100)) : 0;
         var overBudget = shoppingAnalysis.totalCost > budget;
 
+        // Interruptor reutilizable de Inspiración Web (recetas reales + filtro anti-repetición 3 semanas)
+        function renderWebInspirationToggle() {
+          return h(
+            'div',
+            { className: 'space-y-1.5 text-left' },
+            h(
+              'div',
+              {
+                className:
+                  'flex items-center justify-between gap-2 rounded-2xl px-3 py-2 bg-[#F7F6F2] border border-[#E3E6DF]'
+              },
+              h(
+                'div',
+                { className: 'min-w-0' },
+                h(
+                  'p',
+                  { className: 'text-[11px] font-extrabold text-[#24332C]' },
+                  '🌐 Inspiración web (recetas reales)'
+                ),
+                h(
+                  'p',
+                  { className: 'text-[10px] text-[#5D6E66]' },
+                  'Busca platos online y evita repetir las últimas 3 semanas'
+                )
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  disabled: aiWeekGenerating,
+                  onClick: function () {
+                    var nextVal = !useWebInspiration;
+                    setUseWebInspiration(nextVal);
+                    try {
+                      window.localStorage.setItem(STORAGE_WEB_INSPIRATION_KEY, String(nextVal));
+                    } catch (eTw) {}
+                  },
+                  className:
+                    'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ' +
+                    (useWebInspiration ? 'bg-[#4A6B5D]' : 'bg-[#CBD6CD]')
+                },
+                h('span', {
+                  className:
+                    'inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ' +
+                    (useWebInspiration ? 'translate-x-6' : 'translate-x-1')
+                })
+              )
+            ),
+            webNotice
+              ? h(
+                  'p',
+                  {
+                    className:
+                      'text-[11px] font-semibold text-[#9A5B13] bg-[#FDF3E7] border border-[#F0D5B0] rounded-xl px-3 py-1.5'
+                  },
+                  webNotice
+                )
+              : null
+          );
+        }
+
         // Bloque reutilizable de Despensa (sobrantes de envases y productos guardados)
         function renderDespensaCard() {
           var storedPantryIds = Object.keys(pantry).filter(function (k) {
@@ -4674,7 +5182,8 @@
                                 'w-full py-2.5 px-4 rounded-2xl bg-white border border-[#DCE3DC] text-[#5D6E66] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer'
                             },
                             h('span', null, 'Preguntar a Chef ZoLuKa (ideas sueltas)')
-                          )
+                          ),
+                          renderWebInspirationToggle()
                         )
                       )
                     : h(
@@ -4740,7 +5249,8 @@
                               'w-full py-2 rounded-xl bg-[#F7F6F2] text-[#5D6E66] text-[11px] font-bold cursor-pointer'
                           },
                           '💬 Preguntar a Chef ZoLuKa sin cambiar mi semana'
-                        )
+                        ),
+                        renderWebInspirationToggle()
                       ),
 
                   // Tarjetas diarias empezando desde hoy
@@ -5384,6 +5894,19 @@
                       h(SvgIcon, { name: 'plus', className: 'w-4 h-4' }),
                       h('span', null, 'Nueva')
                     )
+                  ),
+
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      onClick: function () {
+                        openChefAiFreeChat('', 'web');
+                      },
+                      className:
+                        'w-full py-2.5 px-3.5 rounded-2xl bg-[#ECF2EC] border border-[#C6D5C7] text-[#4A6B5D] text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer'
+                    },
+                    h('span', null, '🌐 Buscar recetas reales en internet y adaptarlas con Chef ZoLuKa')
                   ),
 
                   // Filtro por categoría
@@ -6236,7 +6759,19 @@
                         'p',
                         { className: 'text-xs text-[#5D6E66] mt-0.5' },
                         '⏱ ' + recipeDetail.prepTime + ' min · 🔥 ' + recipeDetail.calories + ' kcal · ~' + formatEuro(getRecipeCost(recipeDetail))
-                      )
+                      ),
+                      recipeDetail.sourceUrl
+                        ? h(
+                            'a',
+                            {
+                              href: recipeDetail.sourceUrl,
+                              target: '_blank',
+                              rel: 'noopener noreferrer',
+                              className: 'inline-flex items-center gap-1 mt-1 text-[11px] font-bold text-[#4A6B5D] underline'
+                            },
+                            '🌐 Basada en: ' + (recipeDetail.sourceName || 'Receta web') + ' ↗'
+                          )
+                        : null
                     ),
                     h(
                       'div',
@@ -6413,13 +6948,6 @@
                         'div',
                         { className: 'p-3 rounded-2xl bg-[#FDF3E7] border border-[#F0D5B0] text-xs font-bold text-[#9A5B13]' },
                         '⚠️ Contiene alérgenos: ' + recipeDetail.allergens.join(', ')
-                      )
-                    : null,
-                  recipeDetail.applianceTip
-                    ? h(
-                        'div',
-                        { className: 'p-3 rounded-2xl bg-[#ECF2EC] text-xs font-semibold text-[#4A6B5D]' },
-                        '💡 ' + recipeDetail.applianceTip
                       )
                     : null,
                   h(
@@ -6870,28 +7398,170 @@
                       h(SvgIcon, { name: 'x', className: 'w-4 h-4' })
                     )
                   ),
-                  h('textarea', {
-                    rows: 3,
-                    value: aiPrompt,
-                    onChange: function (ev) {
-                      setAiPrompt(ev.target.value);
-                    },
-                    placeholder: 'Ej. Dame una cena rápida con calabacín y huevos en Thermomix...',
-                    className:
-                      'w-full p-3 rounded-2xl bg-[#F7F6F2] border border-[#DCE1DA] text-xs'
-                  }),
                   h(
-                    'button',
-                    {
-                      type: 'button',
-                      disabled: aiLoading,
-                      onClick: handleAskChefAi,
-                      className:
-                        'w-full py-3 rounded-2xl bg-[#4A6B5D] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60'
-                    },
-                    h(SvgIcon, { name: 'sparkles', className: 'w-4 h-4' }),
-                    h('span', null, aiLoading ? aiStatusText || 'Consultando...' : 'Preguntar a Chef ZoLuKa')
+                    'div',
+                    { className: 'grid grid-cols-2 gap-1.5 bg-[#F7F6F2] p-1 rounded-2xl' },
+                    [
+                      { id: 'chat', label: '💬 Consulta libre' },
+                      { id: 'web', label: '🌐 Buscar en internet' }
+                    ].map(function (tabOpt) {
+                      var active = aiModalMode === tabOpt.id;
+                      return h(
+                        'button',
+                        {
+                          key: tabOpt.id,
+                          type: 'button',
+                          onClick: function () {
+                            setAiModalMode(tabOpt.id);
+                          },
+                          className:
+                            'py-2 rounded-xl text-xs font-extrabold cursor-pointer transition ' +
+                            (active ? 'bg-white text-[#4A6B5D] shadow-sm' : 'text-[#5D6E66]')
+                        },
+                        tabOpt.label
+                      );
+                    })
                   ),
+                  aiModalMode === 'chat'
+                    ? h(
+                        'div',
+                        { className: 'space-y-2.5' },
+                        h('textarea', {
+                          rows: 3,
+                          value: aiPrompt,
+                          onChange: function (ev) {
+                            setAiPrompt(ev.target.value);
+                          },
+                          placeholder: 'Ej. Dame una cena rápida con calabacín y huevos en Thermomix...',
+                          className:
+                            'w-full p-3 rounded-2xl bg-[#F7F6F2] border border-[#DCE1DA] text-xs'
+                        }),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            disabled: aiLoading,
+                            onClick: function () {
+                              handleAskChefAi();
+                            },
+                            className:
+                              'w-full py-3 rounded-2xl bg-[#4A6B5D] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60'
+                          },
+                          h(SvgIcon, { name: 'sparkles', className: 'w-4 h-4' }),
+                          h('span', null, aiLoading ? aiStatusText || 'Consultando...' : 'Preguntar a Chef ZoLuKa')
+                        )
+                      )
+                    : h(
+                        'div',
+                        { className: 'space-y-2.5' },
+                        h(
+                          'div',
+                          { className: 'flex gap-2' },
+                          h('input', {
+                            type: 'text',
+                            value: webSearchQuery,
+                            onChange: function (ev) {
+                              setWebSearchQuery(ev.target.value);
+                            },
+                            onKeyDown: function (ev) {
+                              if (ev.key === 'Enter') {
+                                ev.preventDefault();
+                                handleSearchWebRecipes();
+                              }
+                            },
+                            placeholder: 'Ej. merluza en salsa verde, cena con calabaza...',
+                            className:
+                              'flex-1 px-3.5 py-2.5 rounded-2xl bg-[#F7F6F2] border border-[#DCE1DA] text-xs'
+                          }),
+                          h(
+                            'button',
+                            {
+                              type: 'button',
+                              disabled: webSearchLoading || !webSearchQuery.trim(),
+                              onClick: handleSearchWebRecipes,
+                              className:
+                                'px-4 py-2.5 rounded-2xl bg-[#4A6B5D] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50 shrink-0'
+                            },
+                            webSearchLoading ? 'Buscando...' : 'Buscar'
+                          )
+                        ),
+                        webSearchError
+                          ? h(
+                              'div',
+                              {
+                                className:
+                                  'p-3 rounded-2xl bg-[#F9ECEA] border border-[#E0B1AD] text-xs font-semibold text-[#A14A45] break-words'
+                              },
+                              webSearchError
+                            )
+                          : null,
+                        webSearchResults.length > 0
+                          ? h(
+                              'div',
+                              { className: 'space-y-2' },
+                              webSearchResults.map(function (item, idx) {
+                                return h(
+                                  'div',
+                                  {
+                                    key: idx,
+                                    className:
+                                      'p-3 rounded-2xl bg-[#FAFBF9] border border-[#DCE3DC] flex items-start justify-between gap-2.5'
+                                  },
+                                  h(
+                                    'div',
+                                    { className: 'min-w-0 space-y-0.5' },
+                                    h('p', { className: 'text-xs font-extrabold text-[#24332C]' }, item.title),
+                                    item.summary
+                                      ? h('p', { className: 'text-[11px] text-[#5D6E66] leading-snug' }, item.summary)
+                                      : null,
+                                    h(
+                                      'div',
+                                      { className: 'text-[10px] font-bold text-[#4A6B5D] pt-0.5' },
+                                      item.sourceUrl
+                                        ? h(
+                                            'a',
+                                            {
+                                              href: item.sourceUrl,
+                                              target: '_blank',
+                                              rel: 'noopener noreferrer',
+                                              className: 'underline'
+                                            },
+                                            'Fuente: ' + item.sourceName + ' ↗'
+                                          )
+                                        : 'Fuente: ' + item.sourceName
+                                    )
+                                  ),
+                                  h(
+                                    'button',
+                                    {
+                                      type: 'button',
+                                      disabled: aiLoading || importingWebIdx !== null,
+                                      onClick: function () {
+                                        handleImportWebRecipe(item, idx);
+                                      },
+                                      className:
+                                        'px-3 py-2 rounded-xl bg-[#E5ECE6] text-[#4A6B5D] text-[11px] font-extrabold shrink-0 cursor-pointer disabled:opacity-50'
+                                    },
+                                    importingWebIdx === idx ? 'Adaptando...' : 'Adaptar'
+                                  )
+                                );
+                              })
+                            )
+                          : !webSearchLoading
+                            ? h(
+                                'p',
+                                { className: 'text-[11px] text-[#5D6E66] px-1' },
+                                'Busca un plato o ingrediente y elige una receta real de internet para adaptarla a tus comensales, dietas, alergias y utensilios.'
+                              )
+                            : null,
+                        aiLoading && importingWebIdx !== null
+                          ? h(
+                              'div',
+                              { className: 'p-3 rounded-2xl bg-[#ECF2EC] text-xs font-bold text-[#4A6B5D] text-center' },
+                              aiStatusText || 'Adaptando receta web a tu familia...'
+                            )
+                          : null
+                      ),
                   aiError
                     ? h(
                         'div',
@@ -6958,7 +7628,19 @@
                                     propRec.appliances && propRec.appliances.length > 0
                                       ? h('span', null, '🍳 ' + propRec.appliances[0])
                                       : null
-                                  )
+                                  ),
+                                  propRec.sourceUrl
+                                    ? h(
+                                        'a',
+                                        {
+                                          href: propRec.sourceUrl,
+                                          target: '_blank',
+                                          rel: 'noopener noreferrer',
+                                          className: 'inline-flex items-center gap-1 text-[11px] font-bold text-[#4A6B5D] underline pt-0.5'
+                                        },
+                                        '🌐 Basada en: ' + (propRec.sourceName || 'Receta web') + ' ↗'
+                                      )
+                                    : null
                                 ),
                                 propTip
                                   ? h(
