@@ -2553,17 +2553,27 @@
           return parseInt(hMinMatch[1], 10) * 3600 + parseInt(hMinMatch[2], 10) * 60;
         }
 
-        var hOnlyMatch = text.match(/(\d+)\s*h(?:oras?)?(?:\b)/i);
+        var hHalfMatch = text.match(/(\d+)\s*h(?:oras?)?\s*y\s*media\b/i);
+        if (hHalfMatch) {
+          return parseInt(hHalfMatch[1], 10) * 3600 + 1800;
+        }
+
+        var hDecMatch = text.match(/(\d+)[.,]5\s*h(?:oras?)?(?:\b|\.)/i);
+        if (hDecMatch) {
+          return parseInt(hDecMatch[1], 10) * 3600 + 1800;
+        }
+
+        var hOnlyMatch = text.match(/(\d+)(?:\s*(?:[-–]|a)\s*\d+)?\s*h(?:oras?)?(?:\b|\.)/i);
         if (hOnlyMatch) {
           return parseInt(hOnlyMatch[1], 10) * 3600;
         }
 
-        var minMatch = text.match(/(\d+)(?:\s*[-–]\s*\d+)?\s*min(?:utos?)?(?:\b|\.)/i);
+        var minMatch = text.match(/(\d+)(?:\s*(?:[-–]|a)\s*\d+)?\s*min(?:utos?)?(?:\b|\.)/i);
         if (minMatch) {
           return parseInt(minMatch[1], 10) * 60;
         }
 
-        var segMatch = text.match(/(\d+)(?:\s*[-–]\s*\d+)?\s*seg(?:undos?)?(?:\b|\.)/i);
+        var segMatch = text.match(/(\d+)(?:\s*(?:[-–]|a)\s*\d+)?\s*seg(?:undos?)?(?:\b|\.)/i);
         if (segMatch) {
           return parseInt(segMatch[1], 10);
         }
@@ -4097,6 +4107,7 @@
             '- Alimentos vetados PROHIBIDOS: ' + (bannedList.join(', ') || 'Ninguno') + '\n' +
             '- Electrodomésticos disponibles: ' + (selectedAppliances.join(', ') || 'Horno / Vitro') + '\n' +
             secondDishTmRule +
+            '- TIEMPOS Y TEMPERATURAS EXACTOS EN COCCIÓN (OBLIGATORIO): En "steps" (y en "applianceTip") indica SIEMPRE tiempos concretos y potencia/temperatura de cocción. Si la receta usa Olla Lenta, especifica SIEMPRE el tiempo estimado en horas y el modo exacto (ej.: "Cocina 6 horas en BAJA o 3 horas en ALTA"), detallando además el tiempo de cada fase si algún ingrediente se añade al final; PROHIBIDO escribir expresiones vagas como "durante varias horas", "a fuego lento un rato" o "hasta que esté hecho" sin horas. Si usa Airfryer u Horno/Vitro, indica siempre minutos y temperatura en °C o intensidad de fuego (ej.: "15 minutos a 185°C").\n' +
             '- CONSEJO COHERENTE ("applianceTip"): El campo "applianceTip" debe ser 100 % coherente con el utensilio elegido para esta receta (consejo específico para Thermomix si se cocina en Thermomix; evita mezclar consejos de sartén o vitrocerámica en platos de Thermomix).\n' +
             (userHint ? '- Indicación adicional del usuario: ' + userHint + '\n' : '') +
             '- Catálogo base (usa sus productId exactos siempre que encajen): ' + catalogSummary + '\n' +
@@ -5046,11 +5057,12 @@
                 : '- UTENSILIO ÚNICO THERMOMIX (100 %): Todos los platos de la semana (100 %) deben prepararse en Thermomix con pasos genéricos estilo Cookidoo.\n') +
               '- ESTILO COOKIDOO GENÉRICO (THERMOMIX): Cuando un plato utilice Thermomix, redacta "steps" en pasos cortos de una sola acción con accesorios estándar ("Pon en el vaso...", "Coloca la mariposa en las cuchillas...", "Sitúa el cestillo...", "Coloca el recipiente Varoma en su posición...", "Sin poner el cubilete...") indicando SIEMPRE los parámetros exactos en formato: Tiempo / Temperatura (°C o Varoma) / Giro inverso (si procede) / Velocidad (vel. cuchara, vel. 1-10, espiga o turbo). Ej: "Cocina 20 min / Varoma / giro inverso / vel. cuchara." REGLA ESTRICTA: NUNCA menciones modelos concretos de Thermomix (prohibido citar TM5, TM6, TM7, TM31 o modos exclusivos de un modelo).\n'
             : '';
-          var retryTmReminder = hasThermomixActive
+          var retryTmReminder = (hasThermomixActive
             ? hasOtherAppliances
               ? ' (manteniendo ~70 % de los turnos en Thermomix con pasos genéricos estilo Cookidoo —Tiempo / Temperatura / Giro inverso / Velocidad, sin citar TM5/TM6/TM7/TM31— y ~30 % en ' + otherAppliancesActive.join(', ') + ', con "applianceTip" coherente con el utensilio de cada plato)'
               : ' (manteniendo el 100 % en Thermomix con pasos genéricos estilo Cookidoo —Tiempo / Temperatura / Giro inverso / Velocidad, sin citar TM5/TM6/TM7/TM31— y "applianceTip" específico de Thermomix)'
-            : ' (con "applianceTip" coherente con el utensilio de cada plato)';
+            : ' (con "applianceTip" coherente con el utensilio de cada plato)') +
+            ' e indicando SIEMPRE tiempos concretos de cocción y potencia/temperatura en "steps" (en Olla Lenta: horas exactas en BAJA/ALTA, nunca "varias horas"; en Airfryer/Horno: minutos y °C)';
 
           var nutritionSchemaExample =
             hasSmallKids
@@ -5133,6 +5145,7 @@
                 '- Electrodomésticos disponibles: ' + (selectedAppliances.join(', ') || 'Horno / Vitro') + '\n' +
                 antiRepeatBlock +
                 weekTmPriorityRule +
+                '- TIEMPOS Y TEMPERATURAS EXACTOS EN COCCIÓN (OBLIGATORIO): En "steps" (y en "applianceTip") indica SIEMPRE tiempos concretos y potencia/temperatura de cocción. Si la receta usa Olla Lenta, especifica SIEMPRE el tiempo estimado en horas y el modo exacto (ej.: "Cocina 6 horas en BAJA o 3 horas en ALTA"), detallando además el tiempo de cada fase si algún ingrediente se añade al final; PROHIBIDO escribir expresiones vagas como "durante varias horas", "a fuego lento un rato" o "hasta que esté hecho" sin horas. Si usa Airfryer u Horno/Vitro, indica siempre minutos y temperatura en °C o intensidad de fuego (ej.: "15 minutos a 185°C").\n' +
                 '- CONSEJO COHERENTE ("applianceTip"): En cada plato, el campo "applianceTip" debe ser 100 % coherente con el utensilio usado en esa receta (consejo específico para Thermomix si se cocina en Thermomix; no pongas consejos de sartén o vitrocerámica en platos de Thermomix).\n' +
                 '- Catálogo de productos base (usa sus IDs exactos en productId siempre que encajen): ' + catalogSummary + '\n' +
                 webInspirationBlock +
@@ -5617,6 +5630,7 @@
             '- RACIÓN BASE OBLIGATORIA en "recipe": cantidades de ingredientes en crudo EXACTAMENTE para 1 ADULTO (ZoLuKa escalará automáticamente a ' + currentServings.toFixed(1) + ' raciones equivalentes). No pongas gramos fijos en "steps".\n' +
             '- En "recipe", respeta estrictamente las dietas, alergias, alimentos vetados y electrodomésticos indicados.\n' +
             chatTmRule +
+            '- TIEMPOS Y TEMPERATURAS EXACTOS EN COCCIÓN (OBLIGATORIO): En "steps" (y en "applianceTip") indica SIEMPRE tiempos concretos y potencia/temperatura de cocción. Si la receta usa Olla Lenta, especifica SIEMPRE el tiempo estimado en horas y el modo exacto (ej.: "Cocina 6 horas en BAJA o 3 horas en ALTA"), detallando además el tiempo de cada fase si algún ingrediente se añade al final; PROHIBIDO escribir expresiones vagas como "durante varias horas", "a fuego lento un rato" o "hasta que esté hecho" sin horas. Si usa Airfryer u Horno/Vitro, indica siempre minutos y temperatura en °C o intensidad de fuego (ej.: "15 minutos a 185°C").\n' +
             '- CONSEJO COHERENTE ("applianceTip"): coherente con el utensilio elegido para esta receta.';
 
           callGeminiApi(
