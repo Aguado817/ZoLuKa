@@ -2574,6 +2574,48 @@
         );
       }
 
+      // =========================================================================
+      // CATÁLOGO COMPARTIDO (CLOUDFLARE WORKER + KV)
+      // Pega aquí la URL de tu Worker antes de subir index.html a GitHub Pages
+      // para que cualquier usuario que abra el enlace comparta y actualice precios.
+      // Ejemplo: 'https://zoluka-precios.tu-subdominio.workers.dev'
+      // =========================================================================
+      var SHARED_CATALOG_WORKER_URL = 'https://zoluka-api.cristian-tmt-44.workers.dev';
+      var STORAGE_WORKER_URL_KEY = 'zoluka_shared_worker_url_v1';
+      var STORAGE_PIN_KEY = 'zoluka_admin_pin_v1';
+      var STORAGE_CLIENT_ID_KEY = 'zoluka_client_id_v1';
+      var zolukaOnDailyLimit = null;
+      var zolukaOnQuotaUpdate = null;
+
+      function getConfiguredWorkerUrl() {
+        var embedded = cleanWorkerUrl(SHARED_CATALOG_WORKER_URL);
+        if (embedded) return embedded;
+        try {
+          return cleanWorkerUrl(window.localStorage.getItem(STORAGE_WORKER_URL_KEY) || '');
+        } catch (eGw) {
+          return '';
+        }
+      }
+
+      function getSavedAdminPin() {
+        try {
+          return String(window.localStorage.getItem(STORAGE_PIN_KEY) || '').trim();
+        } catch (eGp) {
+          return '';
+        }
+      }
+
+      function getOrCreateClientId() {
+        try {
+          var existing = window.localStorage.getItem(STORAGE_CLIENT_ID_KEY);
+          if (existing) return existing;
+          var created = 'zl_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
+          window.localStorage.setItem(STORAGE_CLIENT_ID_KEY, created);
+          return created;
+        } catch (eCid) {
+          return 'zl_guest';
+        }
+      }
       var STORAGE_STATE_KEY = 'zoluka_state_v8';
       var STORAGE_API_KEY = 'zoluka_gemini_api_key_v1';
       var KID_1_3_SERVING_FACTOR = 0.6;
@@ -2581,6 +2623,288 @@
       var KID_9_12_SERVING_FACTOR = 1.0;
       var PACK_TOLERANCE_RATIO = 0.125;
       var UNIT_PACK_TOLERANCE = 1;
+      var TICKET_MAX_INCREASE_RATIO = 0.60;
+      var TICKET_MAX_DECREASE_RATIO = 0.50;
+      var TICKET_MAX_ITEM_PRICE = 50.0;
+
+      function cleanWorkerUrl(raw) {
+        return String(raw || '').trim().replace(/\/+$/, '');
+      }
+
+      function slugifyProductName(str) {
+        return normalizeText(str)
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .replace(/\s+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 48) || 'item';
+      }
+
+      function formatUnitPriceLabel(price, amount, unit, packaged, formatStr) {
+        var safePrice = Number(price) || 0;
+        var safeAmount = Number(amount) || 0;
+        if (safePrice <= 0 || safeAmount <= 0) return formatEuro(safePrice);
+
+        if (unit === 'g') {
+          var perKg = (safePrice / safeAmount) * 1000;
+          if (!packaged) {
+            return formatEuro(perKg) + '/kg';
+          }
+          var fmtG = formatStr || (safeAmount >= 1000 ? (safeAmount / 1000).toString().replace('.', ',') + ' kg' : safeAmount + ' g');
+          return formatEuro(safePrice) + ' / envase (' + fmtG + ') · ' + formatEuro(perKg) + '/kg';
+        }
+
+        if (unit === 'ml') {
+          var perL = (safePrice / safeAmount) * 1000;
+          var per100ml = (safePrice / safeAmount) * 100;
+          var rateLabel = safeAmount < 250 ? formatEuro(per100ml) + '/100 ml (' + formatEuro(perL) + '/L)' : formatEuro(perL) + '/L';
+          if (!packaged) {
+            return formatEuro(perL) + '/L';
+          }
+          var fmtMl = formatStr || (safeAmount >= 1000 ? (safeAmount / 1000).toString().replace('.', ',') + ' L' : safeAmount + ' ml');
+          return formatEuro(safePrice) + ' / envase (' + fmtMl + ') · ' + rateLabel;
+        }
+
+        var perUd = safePrice / safeAmount;
+        if (safeAmount <= 1) {
+          return formatEuro(perUd) + '/ud';
+        }
+        var fmtUd = formatStr || safeAmount + ' uds';
+        return formatEuro(safePrice) + ' / envase (' + fmtUd + ') · ' + formatEuro(perUd) + '/ud';
+      }
+
+      function findMatchingCatalogProductForTicket(itemName, catalogList) {
+        var normItem = normalizeText(itemName);
+        if (!normItem || isWaterName(normItem)) return -1;
+        var list = Array.isArray(catalogList) ? catalogList : [];
+        for (var e = 0; e < list.length; e++) {
+          if (isExcludedFromShopping(list[e])) continue;
+          if (normalizeText(list[e].name) === normItem) return e;
+        }
+        for (var i = 0; i < list.length; i++) {
+          if (isExcludedFromShopping(list[i])) continue;
+          var normProd = normalizeText(list[i].name);
+          if (normProd.length < 4 || normItem.length < 4) continue;
+          if (normProd.indexOf(normItem) !== -1 || normItem.indexOf(normProd) !== -1) {
+            return i;
+          }
+        }
+        return -1;
+      }
+
+      function normalizeTicketItem(rawItem, catalogList) {
+        if (!rawItem || !rawItem.name) return null;
+        var cleanName = String(rawItem.name).replace(/\s+/g, ' ').trim();
+        var normName = normalizeText(cleanName);
+        if (cleanName.length < 2 || !normName || isWaterName(normName)) return null;
+
+        var rawLineTotal = Number(
+          rawItem.lineTotalPrice !== undefined ? rawItem.lineTotalPrice : rawItem.price
+        );
+        var rawUnitPrinted = Number(rawItem.unitPricePrinted);
+        var rawQty = Number(rawItem.quantity);
+        var rawBulkWeight = Number(rawItem.bulkWeight);
+        var rawPackAmount = Number(
+          rawItem.packAmount !== undefined ? rawItem.packAmount : rawItem.amount
+        );
+        var unit = rawItem.unit === 'ml' || rawItem.unit === 'ud' ? rawItem.unit : 'g';
+        var packaged = rawItem.packaged !== false;
+
+        var qtyBought = !isNaN(rawQty) && rawQty > 0 ? rawQty : 1;
+        var lineTotal = !isNaN(rawLineTotal) && rawLineTotal > 0 ? rawLineTotal : (!isNaN(rawUnitPrinted) && rawUnitPrinted > 0 ? rawUnitPrinted * qtyBought : 0);
+        if (lineTotal <= 0) return null;
+
+        var singlePrice = 0;
+        var singleAmount = 0;
+        var boughtSummary = '';
+
+        if (!packaged) {
+          unit = unit === 'ml' ? 'ml' : 'g';
+          singleAmount = 1000;
+          var weightInBase = 0;
+          if (!isNaN(rawBulkWeight) && rawBulkWeight > 0) {
+            weightInBase = rawBulkWeight < 20 ? rawBulkWeight * 1000 : rawBulkWeight;
+          } else if (!isNaN(rawPackAmount) && rawPackAmount > 0 && rawPackAmount !== 1000) {
+            weightInBase = rawPackAmount < 20 ? rawPackAmount * 1000 : rawPackAmount;
+          } else if (qtyBought > 0 && qtyBought !== 1 && qtyBought < 25) {
+            weightInBase = qtyBought * 1000;
+          }
+
+          if (!isNaN(rawUnitPrinted) && rawUnitPrinted > 0) {
+            singlePrice = rawUnitPrinted;
+          } else if (weightInBase > 0) {
+            singlePrice = (lineTotal / weightInBase) * 1000;
+          } else {
+            singlePrice = lineTotal;
+          }
+
+          if (weightInBase > 0) {
+            boughtSummary =
+              'Ticket: ' +
+              formatBulkWeight(Math.round(weightInBase), unit) +
+              ' por ' +
+              formatEuro(lineTotal);
+          } else {
+            boughtSummary = 'Ticket: granel · ' + formatEuro(lineTotal);
+          }
+        } else {
+          var cleanCount = qtyBought >= 1 ? Math.round(qtyBought) : 1;
+          if (
+            !isNaN(rawUnitPrinted) &&
+            rawUnitPrinted > 0 &&
+            Math.abs(rawUnitPrinted * cleanCount - lineTotal) <= Math.max(0.15, lineTotal * 0.12)
+          ) {
+            singlePrice = rawUnitPrinted;
+          } else {
+            singlePrice = lineTotal / cleanCount;
+          }
+
+          if (!isNaN(rawPackAmount) && rawPackAmount > 0) {
+            singleAmount = Math.round(rawPackAmount);
+          } else {
+            singleAmount = unit === 'ud' ? 1 : 400;
+          }
+
+          if (cleanCount > 1) {
+            boughtSummary =
+              'Ticket: ' +
+              cleanCount +
+              (unit === 'ud' && singleAmount === 1 ? ' uds' : ' envases') +
+              ' por ' +
+              formatEuro(lineTotal);
+          }
+        }
+
+        singlePrice = Math.round(singlePrice * 100) / 100;
+        var matchIdx = findMatchingCatalogProductForTicket(cleanName, catalogList);
+        var matchedProd = matchIdx !== -1 ? catalogList[matchIdx] : null;
+
+        var finalPackaged = packaged;
+        var finalUnit = unit;
+        var finalAmount = singleAmount;
+        var finalFormat = packaged
+          ? rawItem.format ||
+            (singleAmount === 1 && unit === 'ud'
+              ? '1 ud'
+              : singleAmount >= 1000 && unit === 'g'
+                ? (singleAmount / 1000).toString().replace('.', ',') + ' kg'
+                : singleAmount >= 1000 && unit === 'ml'
+                  ? (singleAmount / 1000).toString().replace('.', ',') + ' L'
+                  : singleAmount + ' ' + unit)
+          : 'a granel';
+        var finalPrice = singlePrice;
+
+        if (matchedProd) {
+          finalPackaged = matchedProd.packaged !== false;
+          finalUnit = matchedProd.unit || unit;
+          finalAmount = Number(matchedProd.amount) > 0 ? Number(matchedProd.amount) : singleAmount;
+          finalFormat = matchedProd.format || finalFormat;
+
+          if (!finalPackaged && singleAmount > 0 && finalUnit === unit) {
+            finalPrice = Math.round((singlePrice / singleAmount) * finalAmount * 100) / 100;
+          } else if (finalUnit === unit && singleAmount > 0 && finalAmount > 0 && singleAmount !== finalAmount) {
+            finalPrice = Math.round((singlePrice / singleAmount) * finalAmount * 100) / 100;
+          }
+        }
+
+        var oldPrice = matchedProd ? Math.round(Number(matchedProd.price || 0) * 100) / 100 : null;
+        var pctChange = oldPrice && oldPrice > 0 ? (finalPrice - oldPrice) / oldPrice : null;
+        var blocked = false;
+        var blockReason = '';
+
+        if (!isFinite(finalPrice) || finalPrice <= 0 || finalPrice > TICKET_MAX_ITEM_PRICE) {
+          blocked = true;
+          blockReason = 'Precio fuera de rango (> ' + TICKET_MAX_ITEM_PRICE.toFixed(0) + ' €)';
+        } else if (pctChange !== null && pctChange > TICKET_MAX_INCREASE_RATIO) {
+          blocked = true;
+          blockReason = 'Subida exagerada (+' + Math.round(pctChange * 100) + ' %)';
+        } else if (pctChange !== null && pctChange < -TICKET_MAX_DECREASE_RATIO) {
+          blocked = true;
+          blockReason = 'Bajada inusual (' + Math.round(pctChange * 100) + ' %)';
+        }
+
+        return {
+          id: matchedProd ? matchedProd.id : 'p_shared_' + slugifyProductName(cleanName),
+          matchedProductId: matchedProd ? matchedProd.id : null,
+          name: matchedProd ? matchedProd.name : cleanName,
+          ticketName: cleanName,
+          packaged: finalPackaged,
+          format: finalFormat,
+          unit: finalUnit,
+          amount: finalAmount,
+          price: finalPrice,
+          oldPrice: oldPrice,
+          pctChange: pctChange,
+          quantityBought: qtyBought,
+          lineTotalPrice: Math.round(lineTotal * 100) / 100,
+          boughtSummary: boughtSummary,
+          rateLabel: formatUnitPriceLabel(finalPrice, finalAmount, finalUnit, finalPackaged, finalFormat),
+          category: (matchedProd && matchedProd.category) || rawItem.category || 'Ticket Importado',
+          icon: (matchedProd && matchedProd.icon) || '🧾',
+          isNew: !matchedProd,
+          blocked: blocked,
+          blockReason: blockReason,
+          selected: !blocked
+        };
+      }
+
+      function mergeSharedCatalogIntoProducts(localProducts, remoteProducts) {
+        if (!Array.isArray(remoteProducts) || remoteProducts.length === 0) {
+          return { merged: localProducts, updatedCount: 0, addedCount: 0 };
+        }
+        var next = localProducts.slice();
+        var updatedCount = 0;
+        var addedCount = 0;
+
+        for (var i = 0; i < remoteProducts.length; i++) {
+          var rp = remoteProducts[i];
+          if (!rp || !rp.name || isExcludedFromShopping(rp)) continue;
+          var rPrice = Number(rp.price);
+          if (!isFinite(rPrice) || rPrice <= 0 || rPrice > TICKET_MAX_ITEM_PRICE) continue;
+
+          var idx = -1;
+          if (rp.id) {
+            for (var a = 0; a < next.length; a++) {
+              if (next[a].id === rp.id) {
+                idx = a;
+                break;
+              }
+            }
+          }
+          if (idx === -1) {
+            idx = findMatchingCatalogProductForTicket(rp.name, next);
+          }
+
+          if (idx !== -1) {
+            var cur = next[idx];
+            if (Math.abs(Number(cur.price || 0) - rPrice) > 0.001) {
+              next[idx] = Object.assign({}, cur, {
+                price: Math.round(rPrice * 100) / 100,
+                updatedAt: rp.updatedAt || cur.updatedAt
+              });
+              updatedCount++;
+            }
+          } else {
+            var unit = rp.unit === 'ml' || rp.unit === 'ud' ? rp.unit : 'g';
+            var packaged = rp.packaged !== false;
+            var amount = Number(rp.amount) > 0 ? Number(rp.amount) : packaged ? (unit === 'ud' ? 1 : 400) : 1000;
+            next.push({
+              id: rp.id || 'p_shared_' + slugifyProductName(rp.name),
+              name: String(rp.name).trim(),
+              packaged: packaged,
+              format: rp.format || (packaged ? amount + ' ' + unit : 'a granel'),
+              unit: unit,
+              amount: amount,
+              price: Math.round(rPrice * 100) / 100,
+              category: rp.category || 'Ticket Importado',
+              icon: rp.icon || '🧾',
+              updatedAt: rp.updatedAt || null
+            });
+            addedCount++;
+          }
+        }
+
+        return { merged: next, updatedCount: updatedCount, addedCount: addedCount };
+      }
 
       function calculatePacksWithTolerance(netNeeded, inPantry, prod) {
         var amount = Number(prod && prod.amount) || 0;
@@ -3009,11 +3333,12 @@
         return 'Temporada actual: ' + seasonText + '. Enfoque de variedad: ' + stylePick + '.';
       }
 
-      // Llamada a gemini-3.5-flash-lite con reintento ante 503/429 y respaldo en 404
+      // Llamada a gemini-3.5-flash-lite (propia API Key directa o Worker integrado con límite 20/día + PIN)
       function callGeminiApi(partsArray, rawApiKey, systemInstructionText, onRetryCallback, options) {
         var cleanKey = cleanApiKey(rawApiKey);
-        if (!cleanKey) {
-          return Promise.reject(new Error('No has guardado ninguna API Key de Gemini en Configuración.'));
+        var workerUrl = cleanKey ? '' : getConfiguredWorkerUrl();
+        if (!cleanKey && !workerUrl) {
+          return Promise.reject(new Error('No hay conexión de IA configurada. Guarda tu API Key o conecta el Worker en Configuración.'));
         }
 
         var systemText =
@@ -3034,24 +3359,58 @@
 
         function attemptRequest(modelIndex, retryCount) {
           var modelName = modelsToTry[modelIndex];
-          var url =
-            'https://generativelanguage.googleapis.com/v1beta/models/' +
-            modelName +
-            ':generateContent?key=' +
-            encodeURIComponent(cleanKey);
+          var url;
+          var fetchHeaders = { 'Content-Type': 'application/json' };
+          var fetchBody;
+
+          if (cleanKey) {
+            url =
+              'https://generativelanguage.googleapis.com/v1beta/models/' +
+              modelName +
+              ':generateContent?key=' +
+              encodeURIComponent(cleanKey);
+            fetchBody = JSON.stringify(bodyPayload);
+          } else {
+            url = workerUrl + '/gemini';
+            fetchHeaders['X-Zoluka-Client'] = getOrCreateClientId();
+            var savedPin = getSavedAdminPin();
+            if (savedPin) {
+              fetchHeaders['X-Zoluka-Pin'] = savedPin;
+            }
+            fetchBody = JSON.stringify({
+              mode: 'standard',
+              model: modelName,
+              payload: bodyPayload
+            });
+          }
 
           return fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(bodyPayload)
+            headers: fetchHeaders,
+            body: fetchBody
           })
             .catch(function (netErr) {
               throw new Error(
-                'Error de red al conectar con Google Gemini: ' +
+                'Error de red al conectar con el servicio de IA: ' +
                   (netErr && netErr.message ? netErr.message : 'Verifica tu conexión a internet.')
               );
             })
             .then(function (resp) {
+              if (!cleanKey && typeof zolukaOnQuotaUpdate === 'function') {
+                var remHeader = resp.headers.get('X-Zoluka-Remaining');
+                var limHeader = resp.headers.get('X-Zoluka-Limit');
+                var unlHeader = resp.headers.get('X-Zoluka-Unlimited');
+                if (unlHeader === '1') {
+                  zolukaOnQuotaUpdate({ unlimited: true, limit: parseInt(limHeader || '20', 10) || 20, remaining: null });
+                } else if (remHeader !== null && remHeader !== '') {
+                  var remNum = parseInt(remHeader, 10);
+                  var limNum = parseInt(limHeader || '20', 10) || 20;
+                  if (!isNaN(remNum)) {
+                    zolukaOnQuotaUpdate({ unlimited: false, limit: limNum, remaining: remNum });
+                  }
+                }
+              }
+
               return resp.text().then(function (rawText) {
                 var json = null;
                 try {
@@ -3059,6 +3418,42 @@
                 } catch (eJson) {}
 
                 if (!resp.ok) {
+                  if (!cleanKey && json && json.code === 'DAILY_LIMIT_REACHED') {
+                    if (typeof zolukaOnDailyLimit === 'function') {
+                      zolukaOnDailyLimit({
+                        limit: json.limit || 20,
+                        used: json.used || 20,
+                        invalidPin: false
+                      });
+                    }
+                    var limErr = new Error(
+                      json.error ||
+                        'Has alcanzado el límite diario de 20 consultas. Introduce el PIN o usa tu propia API Key.'
+                    );
+                    limErr.code = 'DAILY_LIMIT_REACHED';
+                    throw limErr;
+                  }
+
+                  if (!cleanKey && json && json.code === 'INVALID_PIN') {
+                    try {
+                      window.localStorage.removeItem(STORAGE_PIN_KEY);
+                    } catch (eRmPin) {}
+                    if (typeof zolukaOnDailyLimit === 'function') {
+                      zolukaOnDailyLimit({ invalidPin: true });
+                    }
+                    var pinErr = new Error(json.error || 'PIN incorrecto.');
+                    pinErr.code = 'INVALID_PIN';
+                    throw pinErr;
+                  }
+
+                  if (!cleanKey && json && json.code === 'FORBIDDEN_ORIGIN') {
+                    var orgErr = new Error(
+                      json.error || 'Acceso no autorizado desde esta web.'
+                    );
+                    orgErr.code = 'FORBIDDEN_ORIGIN';
+                    throw orgErr;
+                  }
+
                   if (resp.status === 404 && modelIndex + 1 < modelsToTry.length) {
                     return attemptRequest(modelIndex + 1, 0);
                   }
@@ -3072,9 +3467,11 @@
                   }
 
                   var errMsg =
-                    json && json.error && json.error.message
+                    json && json.error && typeof json.error === 'object' && json.error.message
                       ? json.error.message
-                      : rawText || resp.statusText || 'Petición rechazada';
+                      : json && typeof json.error === 'string'
+                        ? json.error
+                        : rawText || resp.statusText || 'Petición rechazada';
                   throw new Error('Error ' + resp.status + ': ' + errMsg);
                 }
 
@@ -3104,11 +3501,12 @@
         return attemptRequest(0, 0);
       }
 
-      // Búsqueda de recetas reales en internet mediante Google Search Grounding de Gemini
+      // Búsqueda de recetas reales en internet mediante Google Search Grounding (directa o vía Worker)
       function callGeminiWebSearch(promptText, rawApiKey, onRetryCallback) {
         var cleanKey = cleanApiKey(rawApiKey);
-        if (!cleanKey) {
-          return Promise.reject(new Error('No has guardado ninguna API Key de Gemini en Configuración.'));
+        var workerUrl = cleanKey ? '' : getConfiguredWorkerUrl();
+        if (!cleanKey && !workerUrl) {
+          return Promise.reject(new Error('No hay conexión de IA configurada. Guarda tu API Key o conecta el Worker en Configuración.'));
         }
 
         var modelsToTry = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
@@ -3121,16 +3519,35 @@
 
         function attemptWebRequest(modelIndex, retryCount) {
           var modelName = modelsToTry[modelIndex];
-          var url =
-            'https://generativelanguage.googleapis.com/v1beta/models/' +
-            modelName +
-            ':generateContent?key=' +
-            encodeURIComponent(cleanKey);
+          var url;
+          var fetchHeaders = { 'Content-Type': 'application/json' };
+          var fetchBody;
+
+          if (cleanKey) {
+            url =
+              'https://generativelanguage.googleapis.com/v1beta/models/' +
+              modelName +
+              ':generateContent?key=' +
+              encodeURIComponent(cleanKey);
+            fetchBody = JSON.stringify(bodyPayload);
+          } else {
+            url = workerUrl + '/gemini';
+            fetchHeaders['X-Zoluka-Client'] = getOrCreateClientId();
+            var savedPin = getSavedAdminPin();
+            if (savedPin) {
+              fetchHeaders['X-Zoluka-Pin'] = savedPin;
+            }
+            fetchBody = JSON.stringify({
+              mode: 'web_search',
+              model: modelName,
+              payload: bodyPayload
+            });
+          }
 
           return fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(bodyPayload)
+            headers: fetchHeaders,
+            body: fetchBody
           })
             .catch(function (netErr) {
               throw new Error(
@@ -3139,6 +3556,21 @@
               );
             })
             .then(function (resp) {
+              if (!cleanKey && typeof zolukaOnQuotaUpdate === 'function') {
+                var remHeader = resp.headers.get('X-Zoluka-Remaining');
+                var limHeader = resp.headers.get('X-Zoluka-Limit');
+                var unlHeader = resp.headers.get('X-Zoluka-Unlimited');
+                if (unlHeader === '1') {
+                  zolukaOnQuotaUpdate({ unlimited: true, limit: parseInt(limHeader || '20', 10) || 20, remaining: null });
+                } else if (remHeader !== null && remHeader !== '') {
+                  var remNum = parseInt(remHeader, 10);
+                  var limNum = parseInt(limHeader || '20', 10) || 20;
+                  if (!isNaN(remNum)) {
+                    zolukaOnQuotaUpdate({ unlimited: false, limit: limNum, remaining: remNum });
+                  }
+                }
+              }
+
               return resp.text().then(function (rawText) {
                 var json = null;
                 try {
@@ -3146,6 +3578,34 @@
                 } catch (eJson) {}
 
                 if (!resp.ok) {
+                  if (!cleanKey && json && json.code === 'DAILY_LIMIT_REACHED') {
+                    if (typeof zolukaOnDailyLimit === 'function') {
+                      zolukaOnDailyLimit({
+                        limit: json.limit || 20,
+                        used: json.used || 20,
+                        invalidPin: false
+                      });
+                    }
+                    var limErr = new Error(
+                      json.error ||
+                        'Has alcanzado el límite diario de 20 consultas. Introduce el PIN o usa tu propia API Key.'
+                    );
+                    limErr.code = 'DAILY_LIMIT_REACHED';
+                    throw limErr;
+                  }
+
+                  if (!cleanKey && json && json.code === 'INVALID_PIN') {
+                    try {
+                      window.localStorage.removeItem(STORAGE_PIN_KEY);
+                    } catch (eRmPin) {}
+                    if (typeof zolukaOnDailyLimit === 'function') {
+                      zolukaOnDailyLimit({ invalidPin: true });
+                    }
+                    var pinErr = new Error(json.error || 'PIN incorrecto.');
+                    pinErr.code = 'INVALID_PIN';
+                    throw pinErr;
+                  }
+
                   if (
                     (resp.status === 404 || resp.status === 400 || resp.status === 403 || resp.status === 429) &&
                     modelIndex + 1 < modelsToTry.length
@@ -3161,9 +3621,11 @@
                     });
                   }
                   var errMsg =
-                    json && json.error && json.error.message
+                    json && json.error && typeof json.error === 'object' && json.error.message
                       ? json.error.message
-                      : rawText || resp.statusText || 'Búsqueda web no disponible';
+                      : json && typeof json.error === 'string'
+                        ? json.error
+                        : rawText || resp.statusText || 'Búsqueda web no disponible';
                   throw new Error('Error ' + resp.status + ': ' + errMsg);
                 }
 
@@ -3213,8 +3675,12 @@
         var parsed = [];
         var skipWords = [
           'total', 'subtotal', 'iva', 'base imponible', 'cuota', 'tarjeta',
-          'efectivo', 'cambio', 'entrega', 'mercadona', 'nif', 'cif', 'factura',
-          'simplificada', 'telefono', 'fecha', 'hora', 'caja', 'op:', 'aut:'
+          'efectivo', 'cambio', 'entrega', 'mercadona', 'carrefour', 'lidl', 'aldi',
+          'alcampo', 'eroski', 'consum', 'dia', 'nif', 'cif', 'factura',
+          'simplificada', 'telefono', 'fecha', 'hora', 'caja', 'op:', 'aut:',
+          'descuento', 'cupon', 'bolsa', 'papel higienico', 'servilleta',
+          'detergente', 'suavizante', 'lejia', 'lavavajillas', 'champu', 'gel bano',
+          'dentifrico', 'panal', 'estropajo', 'fregasuelos', 'ambientador'
         ];
 
         for (var i = 0; i < lines.length; i++) {
@@ -3223,25 +3689,77 @@
           var norm = normalizeText(line);
           var isSkip = false;
           for (var s = 0; s < skipWords.length; s++) {
-            if (norm.indexOf(skipWords[s]) === 0 || norm.indexOf(' ' + skipWords[s] + ' ') !== -1) {
+            if (norm.indexOf(skipWords[s]) !== -1) {
               isSkip = true;
               break;
             }
           }
           if (isSkip) continue;
 
-          var match = line.match(/^(\d+\s+)?(.+?)\s+(\d{1,3}[.,]\d{2})\s*[€A-Z]?$/);
+          var bulkMatch = line.match(/^(\d+[.,]\d{1,3})\s*(?:kg|k)\s+(.+?)\s+(\d{1,3}[.,]\d{2})\s*[€A-Z]?$/i);
+          if (bulkMatch) {
+            var kgVal = parseFloat(bulkMatch[1].replace(',', '.'));
+            var bName = bulkMatch[2].replace(/\s{2,}/g, ' ').trim();
+            var bTotal = parseFloat(bulkMatch[3].replace(',', '.'));
+            if (bName.length >= 2 && kgVal > 0 && bTotal > 0) {
+              parsed.push({
+                name: bName,
+                quantity: kgVal,
+                lineTotalPrice: bTotal,
+                unitPricePrinted: null,
+                packaged: false,
+                bulkWeight: Math.round(kgVal * 1000),
+                packAmount: 1000,
+                unit: 'g',
+                category: 'Fruta y Verdura'
+              });
+              continue;
+            }
+          }
+
+          var match = line.match(/^(?:(\d{1,3})\s*[xX*]?\s+)?(.+?)\s+(\d{1,3}[.,]\d{2})\s*[€A-Z]?$/);
           if (match) {
+            var qtyCount = match[1] ? parseInt(match[1], 10) : 1;
             var itemName = match[2].replace(/\s{2,}/g, ' ').trim();
             var itemPrice = parseFloat(match[3].replace(',', '.'));
-            if (itemName.length >= 3 && !isNaN(itemPrice) && itemPrice > 0 && itemPrice < 200) {
+            if (itemName.length >= 2 && !isNaN(itemPrice) && itemPrice > 0 && itemPrice < 400) {
+              var detectedUnit = 'g';
+              var detectedAmount = 400;
+              var sizeMatch = itemName.match(/(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl|uds?|unid)/i);
+              if (sizeMatch) {
+                var numS = parseFloat(sizeMatch[1].replace(',', '.'));
+                var uS = sizeMatch[2].toLowerCase();
+                if (uS === 'kg') {
+                  detectedUnit = 'g';
+                  detectedAmount = Math.round(numS * 1000);
+                } else if (uS === 'g' || uS === 'gr') {
+                  detectedUnit = 'g';
+                  detectedAmount = Math.round(numS);
+                } else if (uS === 'l') {
+                  detectedUnit = 'ml';
+                  detectedAmount = Math.round(numS * 1000);
+                } else if (uS === 'cl') {
+                  detectedUnit = 'ml';
+                  detectedAmount = Math.round(numS * 10);
+                } else if (uS === 'ml') {
+                  detectedUnit = 'ml';
+                  detectedAmount = Math.round(numS);
+                } else {
+                  detectedUnit = 'ud';
+                  detectedAmount = Math.max(1, Math.round(numS));
+                }
+              } else if (qtyCount > 1) {
+                detectedUnit = 'ud';
+                detectedAmount = 1;
+              }
               parsed.push({
                 name: itemName,
-                price: itemPrice,
+                quantity: qtyCount > 0 ? qtyCount : 1,
+                lineTotalPrice: itemPrice,
+                unitPricePrinted: null,
                 packaged: true,
-                format: '1 envase',
-                unit: 'g',
-                amount: 400,
+                packAmount: detectedAmount,
+                unit: detectedUnit,
                 category: 'Ticket Importado'
               });
             }
@@ -3557,6 +4075,99 @@
         var ticketPreviewItems = _ticketPreviewItems[0];
         var setTicketPreviewItems = _ticketPreviewItems[1];
 
+        var _ticketSyncing = useState(false);
+        var ticketSyncing = _ticketSyncing[0];
+        var setTicketSyncing = _ticketSyncing[1];
+
+        // Catálogo compartido (Cloudflare Worker + KV)
+        var _savedWorkerUrl = useState(function () {
+          try {
+            return cleanWorkerUrl(window.localStorage.getItem(STORAGE_WORKER_URL_KEY) || '');
+          } catch (eWu) {
+            return '';
+          }
+        });
+        var savedWorkerUrl = _savedWorkerUrl[0];
+        var setSavedWorkerUrl = _savedWorkerUrl[1];
+
+        var _workerUrlDraft = useState(function () {
+          try {
+            return cleanWorkerUrl(
+              SHARED_CATALOG_WORKER_URL || window.localStorage.getItem(STORAGE_WORKER_URL_KEY) || ''
+            );
+          } catch (eWd) {
+            return cleanWorkerUrl(SHARED_CATALOG_WORKER_URL);
+          }
+        });
+        var workerUrlDraft = _workerUrlDraft[0];
+        var setWorkerUrlDraft = _workerUrlDraft[1];
+
+        var _sharedSyncing = useState(false);
+        var sharedSyncing = _sharedSyncing[0];
+        var setSharedSyncing = _sharedSyncing[1];
+
+        var _sharedLastSync = useState('');
+        var sharedLastSync = _sharedLastSync[0];
+        var setSharedLastSync = _sharedLastSync[1];
+
+        var _sharedSyncFeedback = useState(null);
+        var sharedSyncFeedback = _sharedSyncFeedback[0];
+        var setSharedSyncFeedback = _sharedSyncFeedback[1];
+
+        var activeWorkerUrl = cleanWorkerUrl(SHARED_CATALOG_WORKER_URL || savedWorkerUrl);
+        var hasAiAccess = !!(geminiKey || activeWorkerUrl);
+
+        // Desbloqueo por PIN cuando se excede el límite diario (20 consultas/día)
+        var _savedPin = useState(function () {
+          return getSavedAdminPin();
+        });
+        var savedPin = _savedPin[0];
+        var setSavedPin = _savedPin[1];
+
+        var _pinModalOpen = useState(false);
+        var pinModalOpen = _pinModalOpen[0];
+        var setPinModalOpen = _pinModalOpen[1];
+
+        var _pinDraft = useState('');
+        var pinDraft = _pinDraft[0];
+        var setPinDraft = _pinDraft[1];
+
+        var _pinLoading = useState(false);
+        var pinLoading = _pinLoading[0];
+        var setPinLoading = _pinLoading[1];
+
+        var _pinError = useState('');
+        var pinError = _pinError[0];
+        var setPinError = _pinError[1];
+
+        var _dailyQuotaInfo = useState(null);
+        var dailyQuotaInfo = _dailyQuotaInfo[0];
+        var setDailyQuotaInfo = _dailyQuotaInfo[1];
+
+        useEffect(function () {
+          zolukaOnDailyLimit = function (info) {
+            if (info && info.invalidPin) {
+              setSavedPin('');
+              setPinError('El PIN guardado no es válido. Introduce el PIN correcto.');
+            } else {
+              setPinError('');
+              setDailyQuotaInfo({
+                unlimited: false,
+                limit: (info && info.limit) || 20,
+                remaining: 0
+              });
+            }
+            setPinModalOpen(true);
+          };
+          zolukaOnQuotaUpdate = function (info) {
+            if (info) setDailyQuotaInfo(info);
+          };
+          return function () {
+            zolukaOnDailyLimit = null;
+            zolukaOnQuotaUpdate = null;
+          };
+        }, []);
+
         // Artículos libres en Compra
         var _newFreeName = useState('');
         var newFreeName = _newFreeName[0];
@@ -3713,6 +4324,45 @@
               if (Array.isArray(parsed.selectedAppliances)) setSelectedAppliances(sanitizeSelectedAppliances(parsed.selectedAppliances));
             }
           } catch (eLoad) {}
+
+          // Descargar últimos precios del catálogo compartido (Cloudflare Worker + KV) si está configurado
+          var bootUrl = cleanWorkerUrl(
+            SHARED_CATALOG_WORKER_URL ||
+              (function () {
+                try {
+                  return window.localStorage.getItem(STORAGE_WORKER_URL_KEY) || '';
+                } catch (eB) {
+                  return '';
+                }
+              })()
+          );
+          if (bootUrl) {
+            fetch(bootUrl + '/catalog', { method: 'GET' })
+              .then(function (resp) {
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                return resp.json();
+              })
+              .then(function (data) {
+                if (data && data.ok && Array.isArray(data.products)) {
+                  if (data.updatedAt) setSharedLastSync(data.updatedAt);
+                  if (data.products.length > 0) {
+                    setProducts(function (prevProds) {
+                      var res = mergeSharedCatalogIntoProducts(prevProds, data.products);
+                      if (res.updatedCount > 0 || res.addedCount > 0) {
+                        try {
+                          var rawCur = window.localStorage.getItem(STORAGE_STATE_KEY);
+                          var parsedCur = rawCur ? JSON.parse(rawCur) : {};
+                          parsedCur.products = res.merged;
+                          window.localStorage.setItem(STORAGE_STATE_KEY, JSON.stringify(parsedCur));
+                        } catch (eSyncSave) {}
+                      }
+                      return res.merged;
+                    });
+                  }
+                }
+              })
+              .catch(function () {});
+          }
         }, []);
 
         // Precargar temporizador al abrir Modo Cocina o cambiar de paso
@@ -4283,9 +4933,9 @@
 
         function handleGenerateSecondDishAi() {
           if (!slotPicker) return;
-          if (!geminiKey) {
-            setSecondDishError('Guarda primero tu clave API de Gemini en Configuración.');
-            notify('Guarda primero tu clave API de Gemini en Configuración.');
+          if (!hasAiAccess) {
+            setSecondDishError('Configura el Worker integrado o tu clave API en Configuración.');
+            notify('Configura el Worker integrado o tu clave API en Configuración.');
             return;
           }
 
@@ -5320,8 +5970,8 @@
         }
 
         function handleDirectAiGenerateWeek() {
-          if (!geminiKey) {
-            notify('Guarda primero tu clave API de Gemini en Configuración.');
+          if (!hasAiAccess) {
+            notify('Configura el Worker integrado o tu clave API en Configuración.');
             setActiveTab('config');
             return;
           }
@@ -5712,8 +6362,8 @@
         function handleSearchWebRecipes() {
           var q = webSearchQuery.trim();
           if (!q) return;
-          if (!geminiKey) {
-            setWebSearchError('Guarda primero tu clave API de Gemini en Configuración.');
+          if (!hasAiAccess) {
+            setWebSearchError('Configura el Worker integrado o tu clave API en Configuración.');
             return;
           }
 
@@ -5808,7 +6458,12 @@
               setWebSearchResults(parsedResults);
               setWebSearchLoading(false);
             })
-            .catch(function () {
+            .catch(function (wsErr) {
+              if (wsErr && (wsErr.code === 'DAILY_LIMIT_REACHED' || wsErr.code === 'INVALID_PIN')) {
+                setWebSearchLoading(false);
+                setWebSearchError(wsErr.message || 'Límite diario alcanzado.');
+                return;
+              }
               // Respaldo automático con Chef ZoLuKa (gemini-3.5-flash-lite) si Google Search no tiene cuota
               var fallbackPrompt =
                 'Propón 4 recetas caseras españolas distintas, apetecibles y variadas para: "' + q + '".\n' +
@@ -6220,20 +6875,119 @@
         }
 
         // =======================================================================
-        // LECTOR MULTIFORMATO DE TICKETS (PDF, FOTO O TEXTO)
+        // LECTOR MULTIFORMATO DE TICKETS (PDF, FOTO O TEXTO) Y CATÁLOGO COMPARTIDO
+        // Solo actualiza precios y productos nuevos (NUNCA suma a Despensa).
+        // Normaliza por unidad, envase, kilo, litro o mililitros y sincroniza con Cloudflare KV.
         // =======================================================================
+        function syncSharedCatalogFromServer(overrideUrl, showToast) {
+          var targetUrl = cleanWorkerUrl(overrideUrl || activeWorkerUrl);
+          if (!targetUrl) {
+            if (showToast) notify('Configura primero la URL del Worker de Cloudflare.');
+            return Promise.resolve(false);
+          }
+          setSharedSyncing(true);
+          setSharedSyncFeedback(null);
+          return fetch(targetUrl + '/catalog', { method: 'GET' })
+            .then(function (resp) {
+              return resp.json().then(function (data) {
+                if (!resp.ok || !data || !data.ok) {
+                  throw new Error((data && data.error) || 'Error ' + resp.status);
+                }
+                return data;
+              });
+            })
+            .then(function (data) {
+              var remoteList = Array.isArray(data.products) ? data.products : [];
+              var mergeRes = mergeSharedCatalogIntoProducts(products, remoteList);
+              if (mergeRes.updatedCount > 0 || mergeRes.addedCount > 0) {
+                setProducts(mergeRes.merged);
+                persistAll({ products: mergeRes.merged });
+              }
+              if (data.updatedAt) {
+                setSharedLastSync(data.updatedAt);
+              }
+              setSharedSyncing(false);
+              var okMsg =
+                remoteList.length === 0
+                  ? 'Conectado con el catálogo compartido (aún sin tickets subidos).'
+                  : 'Catálogo sincronizado: ' +
+                    remoteList.length +
+                    ' productos en nube (' +
+                    mergeRes.updatedCount +
+                    ' precios actualizados, ' +
+                    mergeRes.addedCount +
+                    ' nuevos).';
+              setSharedSyncFeedback({ ok: true, message: okMsg });
+              if (showToast) notify(okMsg);
+              return true;
+            })
+            .catch(function (err) {
+              setSharedSyncing(false);
+              var errMsg =
+                'No se pudo sincronizar con el Worker: ' +
+                (err && err.message ? err.message : 'Verifica la URL y conexión.');
+              setSharedSyncFeedback({ ok: false, message: errMsg });
+              if (showToast) notify(errMsg);
+              return false;
+            });
+        }
+
+        function handleSaveWorkerUrl() {
+          var cleaned = cleanWorkerUrl(workerUrlDraft);
+          setSavedWorkerUrl(cleaned);
+          setWorkerUrlDraft(cleaned);
+          setSharedSyncFeedback(null);
+          try {
+            if (cleaned) {
+              window.localStorage.setItem(STORAGE_WORKER_URL_KEY, cleaned);
+            } else {
+              window.localStorage.removeItem(STORAGE_WORKER_URL_KEY);
+            }
+          } catch (eSw) {}
+          if (cleaned) {
+            syncSharedCatalogFromServer(cleaned, true);
+          } else {
+            notify('URL del catálogo compartido borrada (modo local).');
+          }
+        }
+
+        function buildNormalizedPreviewItems(rawItems) {
+          var normalized = [];
+          var list = Array.isArray(rawItems) ? rawItems : [];
+          for (var i = 0; i < list.length; i++) {
+            var normIt = normalizeTicketItem(list[i], products);
+            if (normIt) normalized.push(normIt);
+          }
+          return normalized;
+        }
+
+        function toggleTicketPreviewItem(idx) {
+          setTicketPreviewItems(function (prev) {
+            return prev.map(function (it, i) {
+              if (i !== idx || it.blocked) return it;
+              return Object.assign({}, it, { selected: !it.selected });
+            });
+          });
+        }
+
         function parseTicketWithGemini(partsArray) {
           var ticketPrompt =
-            'Analiza este ticket de supermercado y extrae TODOS los productos alimentarios comprados con su precio real pagado.\n' +
+            'Analiza este ticket de supermercado en España y extrae ÚNICAMENTE los productos ALIMENTARIOS (comida y bebida básica de cocina).\n' +
+            'IGNORA por completo bolsas, higiene, droguería, limpieza, papel, servilletas, descuentos, cupones, IVA, subtotales y totales.\n' +
+            'REGLA CRÍTICA DE CANTIDADES Y PRECIOS:\n' +
+            '- Distingue SIEMPRE cuántas unidades o envases se han comprado en cada línea (ej.: "20 YOGUR NATURAL 6,00" -> quantity: 20, lineTotalPrice: 6.00, unitPricePrinted: 0.30, packAmount: 1, unit: "ud").\n' +
+            '- Si es un envase con peso/volumen (ej.: "2 PECHUGA POLLO 500G 7,90" -> quantity: 2, lineTotalPrice: 7.90, unitPricePrinted: 3.95, packaged: true, packAmount: 500, unit: "g", format: "500 g").\n' +
+            '- Si es un producto a granel al peso (ej.: "0,640 kg TOMATE 1,44 € (2,25 €/kg)" -> packaged: false, bulkWeight: 640, lineTotalPrice: 1.44, unitPricePrinted: 2.25, packAmount: 1000, unit: "g", format: "a granel").\n' +
+            '- Si es líquido (ej.: "6 LECHE SEMI 1L 5,70" -> quantity: 6, lineTotalPrice: 5.70, unitPricePrinted: 0.95, packaged: true, packAmount: 1000, unit: "ml", format: "1 L").\n' +
             'Devuelve ÚNICAMENTE un array JSON válido (sin bloques markdown ni texto adicional) con este formato exacto:\n' +
-            '[{"name":"Nombre limpio del producto","price":3.95,"packaged":true,"format":"500 g","unit":"g","amount":500,"category":"Carnes y Aves"}]\n' +
-            'Usa packaged:true si es producto envasado y packaged:false si es fruta/verdura a granel al peso. Usa unit entre "g", "ml" o "ud".';
+            '[{"name":"Nombre limpio del alimento","quantity":1,"lineTotalPrice":3.95,"unitPricePrinted":3.95,"packaged":true,"packAmount":500,"bulkWeight":null,"format":"500 g","unit":"g","category":"Carnes y Aves"}]\n' +
+            'Usa unit exclusivamente entre "g", "ml" o "ud".';
 
           var allParts = partsArray.concat([{ text: ticketPrompt }]);
           return callGeminiApi(
             allParts,
             geminiKey,
-            'Eres un extractor OCR preciso de tickets de supermercado. Devuelve exclusivamente JSON válido.',
+            'Eres un extractor OCR preciso de tickets de supermercado españoles. Devuelve exclusivamente JSON válido.',
             function (attempt, maxR) {
               setTicketStatusText(
                 'Servidor ocupado, reintentando automáticamente (' + attempt + '/' + maxR + ')...'
@@ -6248,9 +7002,7 @@
             }
             var arr = JSON.parse(cleaned);
             if (!Array.isArray(arr)) throw new Error('Formato de respuesta no válido.');
-            return arr.filter(function (item) {
-              return item && item.name && typeof item.price === 'number' && item.price > 0;
-            });
+            return buildNormalizedPreviewItems(arr);
           });
         }
 
@@ -6262,15 +7014,15 @@
           setTicketError('');
           setTicketPreviewItems([]);
 
-          if (geminiKey) {
+          if (hasAiAccess) {
             setTicketLoading(true);
-            setTicketStatusText('Analizando artículos del ticket...');
+            setTicketStatusText('Analizando artículos y normalizando precios...');
             parseTicketWithGemini([{ text: 'Texto del ticket:\n' + ticketTextInput }])
               .then(function (items) {
                 setTicketLoading(false);
                 setTicketStatusText('');
                 if (items.length === 0) {
-                  setTicketError('No se detectaron artículos con precio en el texto.');
+                  setTicketError('No se detectaron productos alimentarios con precio en el texto.');
                 } else {
                   setTicketPreviewItems(items);
                 }
@@ -6278,7 +7030,11 @@
               .catch(function (err) {
                 setTicketLoading(false);
                 setTicketStatusText('');
-                var localItems = parseTicketLinesLocal(ticketTextInput);
+                if (err && (err.code === 'DAILY_LIMIT_REACHED' || err.code === 'INVALID_PIN')) {
+                  setTicketError(err.message || 'Límite diario alcanzado.');
+                  return;
+                }
+                var localItems = buildNormalizedPreviewItems(parseTicketLinesLocal(ticketTextInput));
                 if (localItems.length > 0) {
                   setTicketPreviewItems(localItems);
                 } else {
@@ -6286,7 +7042,7 @@
                 }
               });
           } else {
-            var localOnly = parseTicketLinesLocal(ticketTextInput);
+            var localOnly = buildNormalizedPreviewItems(parseTicketLinesLocal(ticketTextInput));
             if (localOnly.length === 0) {
               setTicketError('No se detectaron líneas con formato "Producto 3,95". Configura tu API Key para lectura inteligente.');
             } else {
@@ -6332,16 +7088,16 @@
                   })
                   .then(function (pagesTexts) {
                     var fullPdfText = pagesTexts.join('\n');
-                    if (geminiKey) {
+                    if (hasAiAccess) {
                       return parseTicketWithGemini([{ text: 'Contenido de ticket PDF:\n' + fullPdfText }]);
                     }
-                    return parseTicketLinesLocal(fullPdfText);
+                    return buildNormalizedPreviewItems(parseTicketLinesLocal(fullPdfText));
                   })
                   .then(function (items) {
                     setTicketLoading(false);
                     setTicketStatusText('');
                     if (!items || items.length === 0) {
-                      setTicketError('No se encontraron productos con precio en el PDF. Prueba a subir una foto o pegar el texto.');
+                      setTicketError('No se encontraron alimentos con precio en el PDF. Prueba a subir una foto o pegar el texto.');
                     } else {
                       setTicketPreviewItems(items);
                     }
@@ -6359,10 +7115,10 @@
             };
             reader.readAsArrayBuffer(file);
           } else {
-            if (!geminiKey) {
+            if (!hasAiAccess) {
               setTicketLoading(false);
               setTicketStatusText('');
-              setTicketError('Para leer tickets desde una foto necesitas guardar tu API Key de Gemini en Configuración.');
+              setTicketError('Para leer tickets desde una foto necesitas tener el Worker conectado o tu propia API Key en Configuración.');
               return;
             }
             var imgReader = new FileReader();
@@ -6382,7 +7138,7 @@
                   setTicketLoading(false);
                   setTicketStatusText('');
                   if (!items || items.length === 0) {
-                    setTicketError('No se pudieron leer artículos en la imagen.');
+                    setTicketError('No se pudieron leer productos alimentarios en la imagen.');
                   } else {
                     setTicketPreviewItems(items);
                   }
@@ -6398,65 +7154,169 @@
         }
 
         function handleApplyTicketChanges() {
-          if (ticketPreviewItems.length === 0) return;
+          var selectedItems = ticketPreviewItems.filter(function (it) {
+            return it && it.selected && !it.blocked;
+          });
+          if (selectedItems.length === 0) {
+            notify('No hay artículos válidos seleccionados para actualizar.');
+            return;
+          }
+
           var updatedProducts = products.slice();
-          var updatedPantry = Object.assign({}, pantry);
           var updatedCount = 0;
           var createdCount = 0;
+          var syncPayloadItems = [];
 
-          for (var i = 0; i < ticketPreviewItems.length; i++) {
-            var item = ticketPreviewItems[i];
-            var normItemName = normalizeText(item.name);
+          for (var i = 0; i < selectedItems.length; i++) {
+            var item = selectedItems[i];
             var matchedIndex = -1;
 
-            for (var p = 0; p < updatedProducts.length; p++) {
-              var normProdName = normalizeText(updatedProducts[p].name);
-              if (
-                normProdName === normItemName ||
-                normProdName.indexOf(normItemName) !== -1 ||
-                normItemName.indexOf(normProdName) !== -1
-              ) {
-                matchedIndex = p;
-                break;
+            if (item.matchedProductId) {
+              for (var m = 0; m < updatedProducts.length; m++) {
+                if (updatedProducts[m].id === item.matchedProductId) {
+                  matchedIndex = m;
+                  break;
+                }
               }
+            }
+            if (matchedIndex === -1) {
+              matchedIndex = findMatchingCatalogProductForTicket(item.name, updatedProducts);
             }
 
             if (matchedIndex !== -1) {
               var existing = updatedProducts[matchedIndex];
               updatedProducts[matchedIndex] = Object.assign({}, existing, {
-                price: Number(item.price)
+                price: Number(item.price),
+                updatedAt: new Date().toISOString()
               });
-              updatedPantry[existing.id] = (updatedPantry[existing.id] || 0) + existing.amount;
               updatedCount++;
+              syncPayloadItems.push({
+                id: existing.id,
+                name: existing.name,
+                packaged: existing.packaged !== false,
+                format: existing.format,
+                unit: existing.unit,
+                amount: existing.amount,
+                price: Number(item.price),
+                baselinePrice: Number(existing.price),
+                category: existing.category,
+                icon: existing.icon
+              });
             } else {
-              var newId = 'p_tk_' + Date.now() + '_' + i;
-              var newAmt = Number(item.amount) > 0 ? Number(item.amount) : 400;
-              var newUnit = item.unit === 'ml' || item.unit === 'ud' ? item.unit : 'g';
-              var isPkg = item.packaged !== false;
+              var newId = item.id || 'p_shared_' + slugifyProductName(item.name);
+              var alreadyIdx = -1;
+              for (var c = 0; c < updatedProducts.length; c++) {
+                if (updatedProducts[c].id === newId) {
+                  alreadyIdx = c;
+                  break;
+                }
+              }
               var createdProd = {
                 id: newId,
                 name: item.name,
-                packaged: isPkg,
-                format: isPkg ? item.format || newAmt + ' ' + newUnit : 'a granel',
-                unit: newUnit,
-                amount: newAmt,
+                packaged: item.packaged !== false,
+                format: item.format,
+                unit: item.unit,
+                amount: item.amount,
                 price: Number(item.price),
                 category: item.category || 'Ticket Importado',
-                icon: '🧾'
+                icon: item.icon || '🧾',
+                updatedAt: new Date().toISOString()
               };
-              updatedProducts.push(createdProd);
-              updatedPantry[newId] = newAmt;
-              createdCount++;
+              if (alreadyIdx !== -1) {
+                updatedProducts[alreadyIdx] = Object.assign({}, updatedProducts[alreadyIdx], createdProd);
+                updatedCount++;
+              } else {
+                updatedProducts.push(createdProd);
+                createdCount++;
+              }
+              syncPayloadItems.push({
+                id: createdProd.id,
+                name: createdProd.name,
+                packaged: createdProd.packaged,
+                format: createdProd.format,
+                unit: createdProd.unit,
+                amount: createdProd.amount,
+                price: createdProd.price,
+                category: createdProd.category,
+                icon: createdProd.icon
+              });
             }
           }
 
+          // NUNCA modifica pantry (Despensa): solo actualiza catálogo local y compartido
           setProducts(updatedProducts);
-          setPantry(updatedPantry);
-          persistAll({ products: updatedProducts, pantry: updatedPantry });
-          setTicketModalOpen(false);
-          setTicketPreviewItems([]);
-          setTicketTextInput('');
-          notify('Ticket aplicado: ' + updatedCount + ' precios actualizados y ' + createdCount + ' productos nuevos en despensa.');
+          persistAll({ products: updatedProducts });
+
+          if (!activeWorkerUrl) {
+            setTicketModalOpen(false);
+            setTicketPreviewItems([]);
+            setTicketTextInput('');
+            notify(
+              'Precios actualizados en este dispositivo: ' +
+                updatedCount +
+                ' actualizados y ' +
+                createdCount +
+                ' nuevos (Despensa sin cambios).'
+            );
+            return;
+          }
+
+          setTicketSyncing(true);
+          setTicketStatusText('Compartiendo precios actualizados con todos los usuarios...');
+
+          fetch(activeWorkerUrl + '/catalog/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ items: syncPayloadItems })
+          })
+            .then(function (resp) {
+              return resp.json().then(function (data) {
+                if (!resp.ok || !data || !data.ok) {
+                  throw new Error((data && data.error) || 'Error ' + resp.status);
+                }
+                return data;
+              });
+            })
+            .then(function (data) {
+              if (Array.isArray(data.products) && data.products.length > 0) {
+                var mergedRes = mergeSharedCatalogIntoProducts(updatedProducts, data.products);
+                setProducts(mergedRes.merged);
+                persistAll({ products: mergedRes.merged });
+              }
+              if (data.updatedAt) setSharedLastSync(data.updatedAt);
+              var srvUpdated = Array.isArray(data.updated) ? data.updated.length : updatedCount;
+              var srvCreated = Array.isArray(data.created) ? data.created.length : createdCount;
+              var srvBlocked = Array.isArray(data.blocked) ? data.blocked.length : 0;
+              setTicketSyncing(false);
+              setTicketStatusText('');
+              setTicketModalOpen(false);
+              setTicketPreviewItems([]);
+              setTicketTextInput('');
+              notify(
+                'Catálogo compartido actualizado: ' +
+                  srvUpdated +
+                  ' precios actualizados, ' +
+                  srvCreated +
+                  ' nuevos' +
+                  (srvBlocked > 0 ? ' (' + srvBlocked + ' bloqueados por variación exagerada)' : '') +
+                  '.'
+              );
+            })
+            .catch(function () {
+              setTicketSyncing(false);
+              setTicketStatusText('');
+              setTicketModalOpen(false);
+              setTicketPreviewItems([]);
+              setTicketTextInput('');
+              notify(
+                'Guardado en este dispositivo (' +
+                  updatedCount +
+                  ' precios, ' +
+                  createdCount +
+                  ' nuevos). Sin conexión temporal con el catálogo compartido.'
+              );
+            });
         }
 
         // =======================================================================
@@ -6622,23 +7482,84 @@
           notify(cleaned ? 'Clave API guardada en este dispositivo.' : 'Clave API eliminada.');
         }
 
+        function handleVerifyAndSavePin(ev) {
+          if (ev && ev.preventDefault) ev.preventDefault();
+          var pinVal = String(pinDraft || '').trim();
+          if (!pinVal) {
+            setPinError('Introduce el PIN.');
+            return;
+          }
+          if (!activeWorkerUrl) {
+            setPinError('No hay Worker conectado todavía.');
+            return;
+          }
+          setPinLoading(true);
+          setPinError('');
+          fetch(activeWorkerUrl + '/verify-pin', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Zoluka-Client': getOrCreateClientId(),
+              'X-Zoluka-Pin': pinVal
+            },
+            body: JSON.stringify({ pin: pinVal })
+          })
+            .then(function (resp) {
+              return resp.json().then(function (data) {
+                if (!resp.ok || !data || !data.ok) {
+                  throw new Error((data && data.error) || 'PIN incorrecto.');
+                }
+                return data;
+              });
+            })
+            .then(function () {
+              try {
+                window.localStorage.setItem(STORAGE_PIN_KEY, pinVal);
+              } catch (eSp) {}
+              setSavedPin(pinVal);
+              setPinDraft('');
+              setPinLoading(false);
+              setPinError('');
+              setDailyQuotaInfo({ unlimited: true, limit: 20, remaining: null });
+              setPinModalOpen(false);
+              notify('PIN verificado. Límite diario desbloqueado en este dispositivo.');
+            })
+            .catch(function (err) {
+              setPinLoading(false);
+              setPinError(err && err.message ? err.message : 'PIN incorrecto.');
+            });
+        }
+
+        function handleClearPin() {
+          setSavedPin('');
+          setPinDraft('');
+          setPinError('');
+          setDailyQuotaInfo(null);
+          try {
+            window.localStorage.removeItem(STORAGE_PIN_KEY);
+          } catch (eCp) {}
+          notify('PIN eliminado de este dispositivo.');
+        }
+
         function handleTestApiKey() {
           var cleaned = cleanApiKey(apiKeyDraft || geminiKey);
-          if (!cleaned) {
+          if (!cleaned && !activeWorkerUrl) {
             setApiTestFeedback({
               ok: false,
-              message: 'Pega primero tu clave personal de Google AI Studio (AQ.Ab8... o AIza...).'
+              message: 'Pega tu clave personal de Google AI Studio o conecta el Worker en la sección 8.'
             });
             return;
           }
-          setGeminiKey(cleaned);
-          setApiKeyDraft(cleaned);
-          try {
-            window.localStorage.setItem(STORAGE_API_KEY, cleaned);
-          } catch (eStore) {}
+          if (cleaned) {
+            setGeminiKey(cleaned);
+            setApiKeyDraft(cleaned);
+            try {
+              window.localStorage.setItem(STORAGE_API_KEY, cleaned);
+            } catch (eStore) {}
+          }
 
           setApiTesting(true);
-          setApiStatusMsg('Probando conexión...');
+          setApiStatusMsg(cleaned ? 'Probando tu API Key personal...' : 'Probando conexión con IA integrada...');
           setApiTestFeedback(null);
 
           callGeminiApi(
@@ -6654,7 +7575,9 @@
               setApiStatusMsg('');
               setApiTestFeedback({
                 ok: true,
-                message: 'Conexión exitosa con Google Gemini (gemini-3.5-flash-lite).'
+                message: cleaned
+                  ? 'Conexión exitosa con tu API Key personal (Google Gemini).'
+                  : 'Conexión exitosa con la IA integrada de ZoLuKa.'
               });
             })
             .catch(function (err) {
@@ -6662,7 +7585,7 @@
               setApiStatusMsg('');
               setApiTestFeedback({
                 ok: false,
-                message: err && err.message ? err.message : 'Error al conectar con la API de Gemini.'
+                message: err && err.message ? err.message : 'Error al conectar con el servicio de IA.'
               });
             });
         }
@@ -8535,28 +9458,65 @@
                       h(
                         'h3',
                         { className: 'text-sm font-extrabold text-[#24332C]' },
-                        '7. Asistente Chef ZoLuKa y Tickets (API Key)'
+                        '7. Asistente Chef ZoLuKa y Tickets (IA)'
                       ),
                       h(
                         'p',
                         { className: 'text-xs text-[#5D6E66] mt-0.5' },
-                        'Guarda tu clave personal de Google AI Studio (AQ.Ab8... o AIza...) en este dispositivo'
+                        activeWorkerUrl && !geminiKey
+                          ? 'IA integrada lista para usar (máx. 20 consultas/día). Si lo prefieres, puedes añadir abajo tu propia clave personal (opcional); los tickets seguirán actualizando el catálogo compartido.'
+                          : 'Opcional: guarda tu propia clave de Google AI Studio (AQ.Ab8... o AIza...) para usar tu propia cuota. Los tickets seguirán actualizando el catálogo compartido.'
                       )
                     ),
                     h(
                       'div',
-                      null,
+                      { className: 'flex flex-wrap items-center gap-2' },
                       h(
                         'span',
                         {
                           className:
                             'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold ' +
-                            (geminiKey
+                            (geminiKey || activeWorkerUrl
                               ? 'bg-[#E5ECE6] text-[#4A6B5D]'
                               : 'bg-[#F3EFE8] text-[#7A6E5D]')
                         },
-                        geminiKey ? '● Clave configurada' : '○ Sin clave guardada'
-                      )
+                        geminiKey
+                          ? '● Usando tu API Key propia'
+                          : activeWorkerUrl
+                            ? savedPin || (dailyQuotaInfo && dailyQuotaInfo.unlimited)
+                              ? '● IA integrada · PIN ilimitado activo'
+                              : dailyQuotaInfo && typeof dailyQuotaInfo.remaining === 'number'
+                                ? '● IA integrada (' + dailyQuotaInfo.remaining + '/' + dailyQuotaInfo.limit + ' hoy)'
+                                : '● IA integrada activa (20/día)'
+                            : '○ Sin clave ni Worker configurados'
+                      ),
+                      activeWorkerUrl && !geminiKey
+                        ? savedPin
+                          ? h(
+                              'button',
+                              {
+                                type: 'button',
+                                onClick: handleClearPin,
+                                className:
+                                  'px-2.5 py-1 rounded-full bg-[#F9ECEA] text-[#A14A45] text-[11px] font-bold cursor-pointer'
+                              },
+                              'Quitar PIN'
+                            )
+                          : h(
+                              'button',
+                              {
+                                type: 'button',
+                                onClick: function () {
+                                  setPinError('');
+                                  setPinDraft('');
+                                  setPinModalOpen(true);
+                                },
+                                className:
+                                  'px-2.5 py-1 rounded-full bg-[#F7F6F2] border border-[#DCE1DA] text-[#4A6B5D] text-[11px] font-bold cursor-pointer'
+                              },
+                              '🔑 Introducir PIN'
+                            )
+                        : null
                     ),
                     h(
                       'div',
@@ -8636,6 +9596,142 @@
                                 : 'bg-[#F9ECEA] text-[#A14A45] border border-[#E0B1AD]')
                           },
                           apiTestFeedback.message
+                        )
+                      : null
+                  ),
+
+                  // 8. Catálogo compartido de precios (Cloudflare Worker + KV)
+                  h(
+                    'div',
+                    { className: 'bg-white rounded-3xl p-4 border border-[#E3E6DF] space-y-3 shadow-sm' },
+                    h(
+                      'div',
+                      { className: 'flex items-center justify-between gap-2' },
+                      h(
+                        'div',
+                        null,
+                        h(
+                          'h3',
+                          { className: 'text-sm font-extrabold text-[#24332C]' },
+                          '8. Catálogo compartido de precios'
+                        ),
+                        h(
+                          'p',
+                          { className: 'text-[11px] text-[#5D6E66]' },
+                          'Worker unificado: IA integrada (20/día + PIN) y precios compartidos sin tocar tu Despensa.'
+                        )
+                      ),
+                      h(
+                        'span',
+                        {
+                          className:
+                            'px-2.5 py-1 rounded-full text-[10px] font-extrabold shrink-0 ' +
+                            (activeWorkerUrl
+                              ? 'bg-[#E5ECE6] text-[#4A6B5D]'
+                              : 'bg-[#F3F5F2] text-[#6F8078]')
+                        },
+                        activeWorkerUrl ? 'Conectado' : 'Solo local'
+                      )
+                    ),
+                    !cleanWorkerUrl(SHARED_CATALOG_WORKER_URL)
+                      ? h(
+                          'div',
+                          { className: 'space-y-2' },
+                          h('input', {
+                            type: 'url',
+                            value: workerUrlDraft,
+                            onChange: function (ev) {
+                              setWorkerUrlDraft(ev.target.value);
+                            },
+                            placeholder: 'https://zoluka-precios.tu-subdominio.workers.dev',
+                            className:
+                              'w-full px-3 py-2.5 rounded-2xl bg-[#F7F6F2] border border-[#DCE1DA] text-xs font-mono'
+                          }),
+                          h(
+                            'div',
+                            { className: 'flex gap-2' },
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                disabled: sharedSyncing,
+                                onClick: handleSaveWorkerUrl,
+                                className:
+                                  'flex-1 py-2.5 rounded-2xl bg-[#4A6B5D] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50'
+                              },
+                              sharedSyncing ? 'Conectando...' : 'Guardar y conectar'
+                            ),
+                            savedWorkerUrl
+                              ? h(
+                                  'button',
+                                  {
+                                    type: 'button',
+                                    onClick: function () {
+                                      setWorkerUrlDraft('');
+                                      setSavedWorkerUrl('');
+                                      setSharedSyncFeedback(null);
+                                      try {
+                                        window.localStorage.removeItem(STORAGE_WORKER_URL_KEY);
+                                      } catch (eRmW) {}
+                                      notify('Catálogo compartido desconectado.');
+                                    },
+                                    className:
+                                      'px-3 py-2.5 rounded-2xl bg-[#F9ECEA] text-[#A14A45] text-xs font-bold cursor-pointer'
+                                  },
+                                  'Quitar'
+                                )
+                              : null
+                          ),
+                          h(
+                            'p',
+                            { className: 'text-[10px] text-[#6F8078] leading-relaxed' },
+                            'Consejo: pega esta misma URL en SHARED_CATALOG_WORKER_URL dentro de index.html para que se active automáticamente para todo el que abra tu enlace.'
+                          )
+                        )
+                      : h(
+                          'div',
+                          { className: 'space-y-2' },
+                          h(
+                            'p',
+                            { className: 'text-[11px] text-[#5D6E66] bg-[#F7F6F2] px-3 py-2 rounded-2xl' },
+                            'Sincronización activa para todos los usuarios · Último ticket gana (bloqueo automático > +60 % o < -50 %).'
+                          ),
+                          sharedLastSync
+                            ? h(
+                                'p',
+                                { className: 'text-[10px] font-semibold text-[#6F8078]' },
+                                'Última actualización compartida: ' +
+                                  new Date(sharedLastSync).toLocaleString('es-ES')
+                              )
+                            : null
+                        ),
+                    activeWorkerUrl
+                      ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            disabled: sharedSyncing,
+                            onClick: function () {
+                              syncSharedCatalogFromServer(activeWorkerUrl, true);
+                            },
+                            className:
+                              'w-full py-2.5 rounded-2xl bg-[#E5ECE6] text-[#4A6B5D] text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50'
+                          },
+                          h(SvgIcon, { name: 'refresh', className: 'w-3.5 h-3.5' }),
+                          h('span', null, sharedSyncing ? 'Sincronizando precios...' : 'Sincronizar precios ahora')
+                        )
+                      : null,
+                    sharedSyncFeedback
+                      ? h(
+                          'div',
+                          {
+                            className:
+                              'p-3 rounded-2xl text-xs font-semibold ' +
+                              (sharedSyncFeedback.ok
+                                ? 'bg-[#ECF2EC] text-[#4A6B5D] border border-[#C6D5C7]'
+                                : 'bg-[#F9ECEA] text-[#A14A45] border border-[#E0B1AD]')
+                          },
+                          sharedSyncFeedback.message
                         )
                       : null
                   ),
@@ -10079,7 +11175,9 @@
                       h(
                         'p',
                         { className: 'text-[11px] text-[#5D6E66]' },
-                        'Actualiza precios reales, crea productos nuevos y súmalos a tu despensa'
+                        activeWorkerUrl
+                          ? 'Actualiza precios por unidad, envase, kg o L para todos (no modifica tu Despensa)'
+                          : 'Actualiza precios por unidad, envase, kg o L en el catálogo (no modifica tu Despensa)'
                       )
                     ),
                     h(
@@ -10162,7 +11260,7 @@
                           onChange: function (ev) {
                             setTicketTextInput(ev.target.value);
                           },
-                          placeholder: 'Pega aquí las líneas del ticket (ej. PECHUGA POLLO 3,95)...',
+                          placeholder: 'Pega aquí las líneas del ticket (ej. 20 YOGUR NATURAL 6,00 o PECHUGA POLLO 500G 3,95)...',
                           className:
                             'w-full p-3 rounded-2xl bg-[#F7F6F2] border border-[#DCE1DA] text-xs'
                         }),
@@ -10170,21 +11268,21 @@
                           'button',
                           {
                             type: 'button',
-                            disabled: ticketLoading,
+                            disabled: ticketLoading || ticketSyncing,
                             onClick: handleProcessTextTicket,
                             className:
-                              'w-full py-2.5 rounded-2xl bg-[#4A6B5D] text-white text-xs font-extrabold cursor-pointer'
+                              'w-full py-2.5 rounded-2xl bg-[#4A6B5D] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50'
                           },
                           'Analizar texto del ticket'
                         )
                       )
                     : null,
 
-                  ticketLoading
+                  ticketLoading || ticketSyncing
                     ? h(
                         'div',
                         { className: 'p-3.5 rounded-2xl bg-[#E5ECE6] text-xs font-bold text-[#4A6B5D]' },
-                        ticketStatusText || 'Leyendo artículos y precios del ticket...'
+                        ticketStatusText || 'Leyendo artículos y normalizando precios...'
                       )
                     : null,
 
@@ -10200,41 +11298,145 @@
                     : null,
 
                   ticketPreviewItems.length > 0
-                    ? h(
-                        'div',
-                        { className: 'space-y-2.5 pt-1' },
-                        h(
-                          'p',
-                          { className: 'text-xs font-extrabold text-[#4A6B5D]' },
-                          'Artículos detectados (' + ticketPreviewItems.length + '):'
-                        ),
-                        h(
+                    ? (function () {
+                        var selectedCount = ticketPreviewItems.filter(function (x) {
+                          return x.selected && !x.blocked;
+                        }).length;
+                        var blockedCount = ticketPreviewItems.filter(function (x) {
+                          return x.blocked;
+                        }).length;
+
+                        return h(
                           'div',
-                          { className: 'max-h-48 overflow-y-auto space-y-1.5' },
-                          ticketPreviewItems.map(function (it, idx) {
-                            return h(
-                              'div',
-                              {
-                                key: idx,
-                                className:
-                                  'p-2.5 rounded-xl bg-[#FAFBF9] border border-[#DCE3DC] flex items-center justify-between text-xs'
-                              },
-                              h('span', { className: 'font-semibold truncate pr-2' }, it.name),
-                              h('span', { className: 'font-extrabold text-[#4A6B5D] shrink-0' }, formatEuro(it.price))
-                            );
-                          })
-                        ),
-                        h(
-                          'button',
-                          {
-                            type: 'button',
-                            onClick: handleApplyTicketChanges,
-                            className:
-                              'w-full py-3 rounded-2xl bg-[#4A6B5D] text-white text-xs font-extrabold cursor-pointer'
-                          },
-                          'Actualizar precios y añadir a despensa'
-                        )
-                      )
+                          { className: 'space-y-2.5 pt-1' },
+                          h(
+                            'div',
+                            { className: 'flex items-center justify-between gap-2' },
+                            h(
+                              'p',
+                              { className: 'text-xs font-extrabold text-[#4A6B5D]' },
+                              'Alimentos detectados (' + selectedCount + '/' + ticketPreviewItems.length + ' seleccionados)'
+                            ),
+                            blockedCount > 0
+                              ? h(
+                                  'span',
+                                  { className: 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FDF3E7] text-[#9A5B13]' },
+                                  blockedCount + (blockedCount === 1 ? ' bloqueado' : ' bloqueados')
+                                )
+                              : null
+                          ),
+                          h(
+                            'div',
+                            { className: 'max-h-60 overflow-y-auto space-y-2' },
+                            ticketPreviewItems.map(function (it, idx) {
+                              var pctTxt =
+                                it.pctChange !== null
+                                  ? (it.pctChange >= 0 ? '+' : '') + Math.round(it.pctChange * 100) + ' %'
+                                  : '';
+                              return h(
+                                'div',
+                                {
+                                  key: idx,
+                                  onClick: function () {
+                                    if (!it.blocked) toggleTicketPreviewItem(idx);
+                                  },
+                                  className:
+                                    'p-2.5 rounded-2xl border flex items-start gap-2.5 transition ' +
+                                    (it.blocked
+                                      ? 'bg-[#FDF3E7] border-[#F0D5B0] opacity-85'
+                                      : it.selected
+                                        ? 'bg-[#FAFBF9] border-[#C6D5C7] cursor-pointer'
+                                        : 'bg-[#F4F6F3] border-[#E3E6DF] opacity-55 cursor-pointer')
+                                },
+                                h(
+                                  'div',
+                                  {
+                                    className:
+                                      'mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 ' +
+                                      (it.blocked
+                                        ? 'bg-[#F0D5B0] border-[#D9A76A] text-[#9A5B13]'
+                                        : it.selected
+                                          ? 'bg-[#4A6B5D] border-[#4A6B5D] text-white'
+                                          : 'bg-white border-[#B9C7BA]')
+                                  },
+                                  it.blocked
+                                    ? h('span', { className: 'text-[10px] font-black' }, '!')
+                                    : it.selected
+                                      ? h(SvgIcon, { name: 'check', className: 'w-3 h-3' })
+                                      : null
+                                ),
+                                h(
+                                  'div',
+                                  { className: 'flex-1 min-w-0 space-y-0.5' },
+                                  h(
+                                    'div',
+                                    { className: 'flex items-center justify-between gap-1.5' },
+                                    h(
+                                      'span',
+                                      { className: 'text-xs font-extrabold text-[#24332C] truncate' },
+                                      it.icon + ' ' + it.name
+                                    ),
+                                    h(
+                                      'span',
+                                      {
+                                        className:
+                                          'text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0 ' +
+                                          (it.blocked
+                                            ? 'bg-[#F9ECEA] text-[#A14A45]'
+                                            : it.isNew
+                                              ? 'bg-[#E5ECE6] text-[#4A6B5D]'
+                                              : 'bg-white border border-[#DCE3DC] text-[#4A6B5D]')
+                                      },
+                                      it.blocked ? 'Bloqueado' : it.isNew ? 'Nuevo' : 'Actualiza'
+                                    )
+                                  ),
+                                  h(
+                                    'p',
+                                    { className: 'text-[11px] font-bold text-[#4A6B5D]' },
+                                    it.rateLabel
+                                  ),
+                                  it.boughtSummary
+                                    ? h(
+                                        'p',
+                                        { className: 'text-[10px] text-[#6F8078]' },
+                                        it.boughtSummary
+                                      )
+                                    : null,
+                                  !it.blocked && it.oldPrice !== null
+                                    ? h(
+                                        'p',
+                                        { className: 'text-[10px] text-[#5D6E66]' },
+                                        'Antes ' + formatEuro(it.oldPrice) + ' → Ahora ' + formatEuro(it.price) + (pctTxt ? ' (' + pctTxt + ')' : '')
+                                      )
+                                    : null,
+                                  it.blocked
+                                    ? h(
+                                        'p',
+                                        { className: 'text-[10px] font-bold text-[#A14A45]' },
+                                        it.blockReason + (it.oldPrice ? ' · se mantiene ' + formatEuro(it.oldPrice) : '')
+                                      )
+                                    : null
+                                )
+                              );
+                            })
+                          ),
+                          h(
+                            'button',
+                            {
+                              type: 'button',
+                              disabled: selectedCount === 0 || ticketSyncing,
+                              onClick: handleApplyTicketChanges,
+                              className:
+                                'w-full py-3 rounded-2xl bg-[#4A6B5D] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50'
+                            },
+                            ticketSyncing
+                              ? 'Sincronizando catálogo...'
+                              : activeWorkerUrl
+                                ? 'Actualizar ' + selectedCount + ' precios para todos'
+                                : 'Actualizar ' + selectedCount + ' precios en el catálogo'
+                          )
+                        );
+                      })()
                     : null
                 )
               )
@@ -10398,6 +11600,99 @@
                         'w-full py-3 rounded-2xl bg-[#4A6B5D] text-white text-xs font-extrabold cursor-pointer'
                     },
                     'Guardar receta'
+                  )
+                )
+              )
+            : null,
+
+          // =====================================================================
+          // MODAL F: DESBLOQUEO DE LÍMITE DIARIO CON PIN
+          // =====================================================================
+          pinModalOpen
+            ? h(
+                'div',
+                {
+                  className:
+                    'fixed inset-0 z-50 bg-[#24332C]/45 flex items-end sm:items-center justify-center p-0 sm:p-4'
+                },
+                h(
+                  'form',
+                  {
+                    onSubmit: handleVerifyAndSavePin,
+                    className:
+                      'bg-white w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-5 space-y-3.5 shadow-xl'
+                  },
+                  h(
+                    'div',
+                    { className: 'flex items-center justify-between pb-2 border-b border-[#E3E6DF]' },
+                    h(
+                      'div',
+                      null,
+                      h('h3', { className: 'text-sm font-extrabold text-[#24332C]' }, '🔑 Desbloquear consultas IA'),
+                      h(
+                        'p',
+                        { className: 'text-[11px] text-[#5D6E66]' },
+                        'Introduce el PIN para superar el límite diario de 20 consultas'
+                      )
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        onClick: function () {
+                          setPinModalOpen(false);
+                          setPinError('');
+                        },
+                        className: 'p-2 rounded-full bg-[#F3F5F2] text-[#5D6E66] cursor-pointer'
+                      },
+                      h(SvgIcon, { name: 'x', className: 'w-4 h-4' })
+                    )
+                  ),
+                  h('input', {
+                    type: 'password',
+                    inputMode: 'numeric',
+                    autoComplete: 'off',
+                    value: pinDraft,
+                    onChange: function (ev) {
+                      setPinDraft(ev.target.value);
+                    },
+                    placeholder: 'Introduce el PIN...',
+                    className:
+                      'w-full px-3.5 py-3 rounded-2xl bg-[#F7F6F2] border border-[#DCE1DA] text-sm font-mono tracking-widest text-center'
+                  }),
+                  pinError
+                    ? h(
+                        'div',
+                        {
+                          className:
+                            'p-2.5 rounded-2xl bg-[#F9ECEA] border border-[#E0B1AD] text-xs text-[#A14A45] font-semibold text-center'
+                        },
+                        pinError
+                      )
+                    : null,
+                  h(
+                    'button',
+                    {
+                      type: 'submit',
+                      disabled: pinLoading,
+                      className:
+                        'w-full py-3 rounded-2xl bg-[#4A6B5D] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50'
+                    },
+                    pinLoading ? 'Verificando PIN...' : 'Desbloquear consultas'
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      onClick: function () {
+                        setPinModalOpen(false);
+                        setPinError('');
+                        setActiveTab('config');
+                      },
+                      className:
+                        'w-full py-2.5 rounded-2xl bg-[#F7F6F2] text-[#5D6E66] text-xs font-bold cursor-pointer'
+                    },
+                    'O usar mi propia API Key en Configuración'
                   )
                 )
               )
