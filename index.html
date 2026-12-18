@@ -2639,6 +2639,119 @@
           .slice(0, 48) || 'item';
       }
 
+      function isNonFoodCategory(cat) {
+        var nc = normalizeText(cat || '');
+        if (!nc) return false;
+        return (
+          nc.indexOf('limpieza') !== -1 ||
+          nc.indexOf('higiene') !== -1 ||
+          nc.indexOf('hogar') !== -1 ||
+          nc.indexOf('drogueria') !== -1 ||
+          nc.indexOf('perfumeria') !== -1 ||
+          nc.indexOf('mascotas') !== -1 ||
+          nc.indexOf('bebe') !== -1
+        );
+      }
+
+      function isNonFoodProduct(prod) {
+        return !!(prod && isNonFoodCategory(prod.category));
+      }
+
+      function getFoodCatalogProducts(list) {
+        var arr = Array.isArray(list) ? list : [];
+        return arr.filter(function (p) {
+          return p && !isNonFoodProduct(p);
+        });
+      }
+
+      function inferTicketIcon(cat, normName) {
+        var nc = normalizeText(cat || '');
+        var nn = String(normName || '');
+        if (
+          nn.indexOf('papel higienico') !== -1 ||
+          nn.indexOf('papel cocina') !== -1 ||
+          nn.indexOf('servilleta') !== -1 ||
+          nn.indexOf('panuelo') !== -1 ||
+          nn.indexOf('rollo') !== -1 ||
+          nc.indexOf('hogar') !== -1
+        ) {
+          return '🧻';
+        }
+        if (
+          nc.indexOf('limpieza') !== -1 ||
+          nc.indexOf('drogueria') !== -1 ||
+          nn.indexOf('detergente') !== -1 ||
+          nn.indexOf('suavizante') !== -1 ||
+          nn.indexOf('lejia') !== -1 ||
+          nn.indexOf('lavavajillas') !== -1 ||
+          nn.indexOf('fregasuelos') !== -1 ||
+          nn.indexOf('estropajo') !== -1 ||
+          nn.indexOf('bayeta') !== -1 ||
+          nn.indexOf('limpiacristales') !== -1 ||
+          nn.indexOf('quitagrasas') !== -1 ||
+          nn.indexOf('ambientador') !== -1
+        ) {
+          return '🧹';
+        }
+        if (
+          nc.indexOf('higiene') !== -1 ||
+          nc.indexOf('perfumeria') !== -1 ||
+          nc.indexOf('bebe') !== -1 ||
+          nn.indexOf('champu') !== -1 ||
+          nn.indexOf('gel ') !== -1 ||
+          nn.indexOf('dentifrico') !== -1 ||
+          nn.indexOf('desodorante') !== -1 ||
+          nn.indexOf('jabon') !== -1 ||
+          nn.indexOf('toallita') !== -1 ||
+          nn.indexOf('panal') !== -1 ||
+          nn.indexOf('compresa') !== -1
+        ) {
+          return '🧴';
+        }
+        return '🧾';
+      }
+
+      function inferLocalTicketCategory(normName) {
+        var nn = String(normName || '');
+        var hogarWords = [
+          'papel higienico', 'papel cocina', 'servilleta', 'panuelo', 'bolsa basura',
+          'bolsas basura', 'papel aluminio', 'film transparente', 'papel horno',
+          'vela', 'pilas', 'cerilla', 'mechero'
+        ];
+        for (var h = 0; h < hogarWords.length; h++) {
+          if (nn.indexOf(hogarWords[h]) !== -1) return 'Hogar';
+        }
+        var limpiezaWords = [
+          'detergente', 'suavizante', 'lejia', 'lavavajillas', 'fregasuelos',
+          'estropajo', 'bayeta', 'limpiacristales', 'quitagrasas', 'ambientador',
+          'amoniaco', 'multiusos', 'pastilla lav', 'capsula lav', 'fairy', 'kh7',
+          'desinfectante', 'antical', 'limpiador'
+        ];
+        for (var l = 0; l < limpiezaWords.length; l++) {
+          if (nn.indexOf(limpiezaWords[l]) !== -1) return 'Limpieza';
+        }
+        var higieneWords = [
+          'champu', 'gel bano', 'gel ducha', 'dentifrico', 'pasta dientes',
+          'cepillo dientes', 'desodorante', 'jabon manos', 'jabon liquido',
+          'toallita', 'panal', 'compresa', 'tampon', 'colutorio', 'crema',
+          'maquinilla', 'espuma afeitar', 'bastonillo', 'algodon'
+        ];
+        for (var g = 0; g < higieneWords.length; g++) {
+          if (nn.indexOf(higieneWords[g]) !== -1) return 'Higiene';
+        }
+        return '';
+      }
+
+      function stripTrailingPackFormat(nameStr) {
+        return String(nameStr || '')
+          .replace(
+            /\s*(?:\(\s*\d+(?:[.,]\d+)?\s*(?:rollos?|r|uds?|unid(?:ades)?|pastillas?|capsulas?|cápsulas?|dosis|lav(?:ados?)?|sobres?|bolsas?|toallitas?|ml|cl|l|g|gr|kg)\s*\)|\b\d+(?:[.,]\d+)?\s*(?:rollos?|r|uds?|unid(?:ades)?|pastillas?|capsulas?|cápsulas?|dosis|lav(?:ados?)?|sobres?|bolsas?|toallitas?|ml|cl|l|g|gr|kg))\s*$/i,
+            ''
+          )
+          .replace(/\s+/g, ' ')
+          .trim();
+      }
+
       function formatUnitPriceLabel(price, amount, unit, packaged, formatStr) {
         var safePrice = Number(price) || 0;
         var safeAmount = Number(amount) || 0;
@@ -2672,16 +2785,38 @@
         return formatEuro(safePrice) + ' / envase (' + fmtUd + ') · ' + formatEuro(perUd) + '/ud';
       }
 
-      function findMatchingCatalogProductForTicket(itemName, catalogList) {
+      function findMatchingCatalogProductForTicket(itemName, catalogList, matchOpts) {
         var normItem = normalizeText(itemName);
         if (!normItem || isWaterName(normItem)) return -1;
         var list = Array.isArray(catalogList) ? catalogList : [];
+        var isNonFood = !!(matchOpts && matchOpts.nonFood);
+
+        if (isNonFood) {
+          var optUnit = matchOpts.unit || '';
+          var optAmt = Number(matchOpts.amount) || 0;
+          var optBase = normalizeText(stripTrailingPackFormat(itemName));
+
+          for (var nf = 0; nf < list.length; nf++) {
+            var pNf = list[nf];
+            if (!pNf || !isNonFoodProduct(pNf)) continue;
+            var sameSpec =
+              (!optUnit || pNf.unit === optUnit) &&
+              (!optAmt || Number(pNf.amount) === optAmt);
+            if (!sameSpec) continue;
+
+            if (normalizeText(pNf.name) === normItem) return nf;
+            var pBase = normalizeText(stripTrailingPackFormat(pNf.name));
+            if (optBase && pBase && optBase === pBase) return nf;
+          }
+          return -1;
+        }
+
         for (var e = 0; e < list.length; e++) {
-          if (isExcludedFromShopping(list[e])) continue;
+          if (isExcludedFromShopping(list[e]) || isNonFoodProduct(list[e])) continue;
           if (normalizeText(list[e].name) === normItem) return e;
         }
         for (var i = 0; i < list.length; i++) {
-          if (isExcludedFromShopping(list[i])) continue;
+          if (isExcludedFromShopping(list[i]) || isNonFoodProduct(list[i])) continue;
           var normProd = normalizeText(list[i].name);
           if (normProd.length < 4 || normItem.length < 4) continue;
           if (normProd.indexOf(normItem) !== -1 || normItem.indexOf(normProd) !== -1) {
@@ -2708,6 +2843,14 @@
         );
         var unit = rawItem.unit === 'ml' || rawItem.unit === 'ud' ? rawItem.unit : 'g';
         var packaged = rawItem.packaged !== false;
+
+        var inferredNonFoodCat = inferLocalTicketCategory(normName);
+        var rawCategory = String(rawItem.category || inferredNonFoodCat || 'Ticket Importado').trim();
+        if (inferredNonFoodCat && !isNonFoodCategory(rawCategory)) {
+          rawCategory = inferredNonFoodCat;
+        }
+        var isNonFood = isNonFoodCategory(rawCategory);
+        if (isNonFood) packaged = true;
 
         var qtyBought = !isNaN(rawQty) && rawQty > 0 ? rawQty : 1;
         var lineTotal = !isNaN(rawLineTotal) && rawLineTotal > 0 ? rawLineTotal : (!isNaN(rawUnitPrinted) && rawUnitPrinted > 0 ? rawUnitPrinted * qtyBought : 0);
@@ -2775,22 +2918,47 @@
         }
 
         singlePrice = Math.round(singlePrice * 100) / 100;
-        var matchIdx = findMatchingCatalogProductForTicket(cleanName, catalogList);
+        var singleFormat = packaged
+          ? String(
+              rawItem.format ||
+                (singleAmount === 1 && unit === 'ud'
+                  ? '1 ud'
+                  : singleAmount >= 1000 && unit === 'g'
+                    ? (singleAmount / 1000).toString().replace('.', ',') + ' kg'
+                    : singleAmount >= 1000 && unit === 'ml'
+                      ? (singleAmount / 1000).toString().replace('.', ',') + ' L'
+                      : singleAmount + ' ' + unit)
+            ).trim()
+          : 'a granel';
+
+        var finalDisplayName = cleanName;
+        var canonicalSlugSource = cleanName;
+        if (isNonFood && packaged) {
+          var strippedBase = stripTrailingPackFormat(cleanName);
+          if (strippedBase.length >= 2) {
+            canonicalSlugSource = strippedBase;
+            finalDisplayName = strippedBase + ' (' + singleFormat + ')';
+          } else if (normalizeText(cleanName).indexOf(normalizeText(singleFormat)) === -1) {
+            finalDisplayName = cleanName + ' (' + singleFormat + ')';
+          }
+        }
+
+        var matchIdx = findMatchingCatalogProductForTicket(
+          isNonFood ? finalDisplayName : cleanName,
+          catalogList,
+          {
+            nonFood: isNonFood,
+            unit: unit,
+            amount: singleAmount,
+            packaged: packaged
+          }
+        );
         var matchedProd = matchIdx !== -1 ? catalogList[matchIdx] : null;
 
         var finalPackaged = packaged;
         var finalUnit = unit;
         var finalAmount = singleAmount;
-        var finalFormat = packaged
-          ? rawItem.format ||
-            (singleAmount === 1 && unit === 'ud'
-              ? '1 ud'
-              : singleAmount >= 1000 && unit === 'g'
-                ? (singleAmount / 1000).toString().replace('.', ',') + ' kg'
-                : singleAmount >= 1000 && unit === 'ml'
-                  ? (singleAmount / 1000).toString().replace('.', ',') + ' L'
-                  : singleAmount + ' ' + unit)
-          : 'a granel';
+        var finalFormat = singleFormat;
         var finalPrice = singlePrice;
 
         if (matchedProd) {
@@ -2799,10 +2967,13 @@
           finalAmount = Number(matchedProd.amount) > 0 ? Number(matchedProd.amount) : singleAmount;
           finalFormat = matchedProd.format || finalFormat;
 
-          if (!finalPackaged && singleAmount > 0 && finalUnit === unit) {
-            finalPrice = Math.round((singlePrice / singleAmount) * finalAmount * 100) / 100;
-          } else if (finalUnit === unit && singleAmount > 0 && finalAmount > 0 && singleAmount !== finalAmount) {
-            finalPrice = Math.round((singlePrice / singleAmount) * finalAmount * 100) / 100;
+          // Solo escalamos proporcionalmente entre formatos distintos en alimentación (no en limpieza/higiene/hogar)
+          if (!isNonFood) {
+            if (!finalPackaged && singleAmount > 0 && finalUnit === unit) {
+              finalPrice = Math.round((singlePrice / singleAmount) * finalAmount * 100) / 100;
+            } else if (finalUnit === unit && singleAmount > 0 && finalAmount > 0 && singleAmount !== finalAmount) {
+              finalPrice = Math.round((singlePrice / singleAmount) * finalAmount * 100) / 100;
+            }
           }
         }
 
@@ -2822,10 +2993,24 @@
           blockReason = 'Bajada inusual (' + Math.round(pctChange * 100) + ' %)';
         }
 
+        var computedId;
+        if (matchedProd) {
+          computedId = matchedProd.id;
+        } else if (isNonFood && packaged) {
+          var fmtSuffix = '_' + singleAmount + '_' + unit;
+          computedId = ('p_shared_' + slugifyProductName(canonicalSlugSource).slice(0, 44) + fmtSuffix).slice(0, 64);
+        } else {
+          computedId = ('p_shared_' + slugifyProductName(cleanName)).slice(0, 64);
+        }
+
+        var resolvedIcon =
+          (matchedProd && matchedProd.icon) ||
+          inferTicketIcon(rawCategory, normalizeText(finalDisplayName));
+
         return {
-          id: matchedProd ? matchedProd.id : 'p_shared_' + slugifyProductName(cleanName),
+          id: computedId,
           matchedProductId: matchedProd ? matchedProd.id : null,
-          name: matchedProd ? matchedProd.name : cleanName,
+          name: matchedProd ? matchedProd.name : finalDisplayName,
           ticketName: cleanName,
           packaged: finalPackaged,
           format: finalFormat,
@@ -2838,8 +3023,8 @@
           lineTotalPrice: Math.round(lineTotal * 100) / 100,
           boughtSummary: boughtSummary,
           rateLabel: formatUnitPriceLabel(finalPrice, finalAmount, finalUnit, finalPackaged, finalFormat),
-          category: (matchedProd && matchedProd.category) || rawItem.category || 'Ticket Importado',
-          icon: (matchedProd && matchedProd.icon) || '🧾',
+          category: (matchedProd && matchedProd.category) || rawCategory || 'Ticket Importado',
+          icon: resolvedIcon,
           isNew: !matchedProd,
           blocked: blocked,
           blockReason: blockReason,
@@ -2861,6 +3046,11 @@
           var rPrice = Number(rp.price);
           if (!isFinite(rPrice) || rPrice <= 0 || rPrice > TICKET_MAX_ITEM_PRICE) continue;
 
+          var rpUnit = rp.unit === 'ml' || rp.unit === 'ud' ? rp.unit : 'g';
+          var rpPackaged = rp.packaged !== false;
+          var rpAmount = Number(rp.amount) > 0 ? Number(rp.amount) : rpPackaged ? (rpUnit === 'ud' ? 1 : 400) : 1000;
+          var rpNonFood = isNonFoodCategory(rp.category || inferLocalTicketCategory(normalizeText(rp.name)));
+
           var idx = -1;
           if (rp.id) {
             for (var a = 0; a < next.length; a++) {
@@ -2871,7 +3061,12 @@
             }
           }
           if (idx === -1) {
-            idx = findMatchingCatalogProductForTicket(rp.name, next);
+            idx = findMatchingCatalogProductForTicket(rp.name, next, {
+              nonFood: rpNonFood,
+              unit: rpUnit,
+              amount: rpAmount,
+              packaged: rpPackaged
+            });
           }
 
           if (idx !== -1) {
@@ -2884,19 +3079,17 @@
               updatedCount++;
             }
           } else {
-            var unit = rp.unit === 'ml' || rp.unit === 'ud' ? rp.unit : 'g';
-            var packaged = rp.packaged !== false;
-            var amount = Number(rp.amount) > 0 ? Number(rp.amount) : packaged ? (unit === 'ud' ? 1 : 400) : 1000;
+            var finalCat = rp.category || inferLocalTicketCategory(normalizeText(rp.name)) || 'Ticket Importado';
             next.push({
               id: rp.id || 'p_shared_' + slugifyProductName(rp.name),
               name: String(rp.name).trim(),
-              packaged: packaged,
-              format: rp.format || (packaged ? amount + ' ' + unit : 'a granel'),
-              unit: unit,
-              amount: amount,
+              packaged: rpPackaged,
+              format: rp.format || (rpPackaged ? rpAmount + ' ' + rpUnit : 'a granel'),
+              unit: rpUnit,
+              amount: rpAmount,
               price: Math.round(rPrice * 100) / 100,
-              category: rp.category || 'Ticket Importado',
-              icon: rp.icon || '🧾',
+              category: finalCat,
+              icon: rp.icon || inferTicketIcon(finalCat, normalizeText(rp.name)),
               updatedAt: rp.updatedAt || null
             });
             addedCount++;
@@ -3678,9 +3871,8 @@
           'efectivo', 'cambio', 'entrega', 'mercadona', 'carrefour', 'lidl', 'aldi',
           'alcampo', 'eroski', 'consum', 'dia', 'nif', 'cif', 'factura',
           'simplificada', 'telefono', 'fecha', 'hora', 'caja', 'op:', 'aut:',
-          'descuento', 'cupon', 'bolsa', 'papel higienico', 'servilleta',
-          'detergente', 'suavizante', 'lejia', 'lavavajillas', 'champu', 'gel bano',
-          'dentifrico', 'panal', 'estropajo', 'fregasuelos', 'ambientador'
+          'descuento', 'cupon', 'promocion', 'bolsa compra', 'bolsa camiseta',
+          'bolsa plastico', 'bolsa papel', 'bolsa reutilizable'
         ];
 
         for (var i = 0; i < lines.length; i++) {
@@ -3693,6 +3885,9 @@
               isSkip = true;
               break;
             }
+          }
+          if (!isSkip && /^bolsas?\b/.test(norm) && norm.indexOf('basura') === -1 && norm.indexOf('congel') === -1 && norm.indexOf('asado') === -1) {
+            isSkip = true;
           }
           if (isSkip) continue;
 
@@ -3723,35 +3918,71 @@
             var itemName = match[2].replace(/\s{2,}/g, ' ').trim();
             var itemPrice = parseFloat(match[3].replace(',', '.'));
             if (itemName.length >= 2 && !isNaN(itemPrice) && itemPrice > 0 && itemPrice < 400) {
-              var detectedUnit = 'g';
-              var detectedAmount = 400;
-              var sizeMatch = itemName.match(/(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl|uds?|unid)/i);
+              var normItem = normalizeText(itemName);
+              var detectedCat = inferLocalTicketCategory(normItem) || 'Ticket Importado';
+              var detectedUnit = detectedCat !== 'Ticket Importado' ? 'ud' : 'g';
+              var detectedAmount = detectedCat !== 'Ticket Importado' ? 1 : 400;
+              var detectedFormat = '';
+
+              var sizeMatch = itemName.match(
+                /(\d+(?:[.,]\d+)?)\s*(kg|gr|ml|cl|rollos?|pastillas?|capsulas?|cápsulas?|dosis|lav(?:ados?)?|sobres?|toallitas?|unid(?:ades)?|uds?|g|l|r)(?=$|[\s,.)])/i
+              );
               if (sizeMatch) {
                 var numS = parseFloat(sizeMatch[1].replace(',', '.'));
                 var uS = sizeMatch[2].toLowerCase();
                 if (uS === 'kg') {
                   detectedUnit = 'g';
                   detectedAmount = Math.round(numS * 1000);
+                  detectedFormat = sizeMatch[1].replace('.', ',') + ' kg';
                 } else if (uS === 'g' || uS === 'gr') {
                   detectedUnit = 'g';
                   detectedAmount = Math.round(numS);
+                  detectedFormat = detectedAmount + ' g';
                 } else if (uS === 'l') {
                   detectedUnit = 'ml';
                   detectedAmount = Math.round(numS * 1000);
+                  detectedFormat = sizeMatch[1].replace('.', ',') + ' L';
                 } else if (uS === 'cl') {
                   detectedUnit = 'ml';
                   detectedAmount = Math.round(numS * 10);
+                  detectedFormat = detectedAmount + ' ml';
                 } else if (uS === 'ml') {
                   detectedUnit = 'ml';
                   detectedAmount = Math.round(numS);
+                  detectedFormat = detectedAmount + ' ml';
+                } else if (uS === 'r' || uS.indexOf('rollo') === 0) {
+                  detectedUnit = 'ud';
+                  detectedAmount = Math.max(1, Math.round(numS));
+                  detectedFormat = detectedAmount + (detectedAmount === 1 ? ' rollo' : ' rollos');
+                } else if (uS.indexOf('pastilla') === 0) {
+                  detectedUnit = 'ud';
+                  detectedAmount = Math.max(1, Math.round(numS));
+                  detectedFormat = detectedAmount + (detectedAmount === 1 ? ' pastilla' : ' pastillas');
+                } else if (uS.indexOf('capsula') === 0 || uS.indexOf('cápsula') === 0) {
+                  detectedUnit = 'ud';
+                  detectedAmount = Math.max(1, Math.round(numS));
+                  detectedFormat = detectedAmount + (detectedAmount === 1 ? ' cápsula' : ' cápsulas');
+                } else if (uS.indexOf('toallita') === 0) {
+                  detectedUnit = 'ud';
+                  detectedAmount = Math.max(1, Math.round(numS));
+                  detectedFormat = detectedAmount + ' toallitas';
+                } else if (uS.indexOf('lav') === 0 || uS === 'dosis') {
+                  detectedUnit = 'ud';
+                  detectedAmount = Math.max(1, Math.round(numS));
+                  detectedFormat = detectedAmount + (detectedAmount === 1 ? ' lavado' : ' lavados');
                 } else {
                   detectedUnit = 'ud';
                   detectedAmount = Math.max(1, Math.round(numS));
+                  detectedFormat = detectedAmount + (detectedAmount === 1 ? ' ud' : ' uds');
                 }
               } else if (qtyCount > 1) {
                 detectedUnit = 'ud';
                 detectedAmount = 1;
+                detectedFormat = '1 ud';
+              } else if (detectedUnit === 'ud') {
+                detectedFormat = '1 ud';
               }
+
               parsed.push({
                 name: itemName,
                 quantity: qtyCount > 0 ? qtyCount : 1,
@@ -3759,8 +3990,9 @@
                 unitPricePrinted: null,
                 packaged: true,
                 packAmount: detectedAmount,
+                format: detectedFormat || undefined,
                 unit: detectedUnit,
-                category: 'Ticket Importado'
+                category: detectedCat
               });
             }
           }
@@ -4180,6 +4412,18 @@
         var _newFreePrice = useState('');
         var newFreePrice = _newFreePrice[0];
         var setNewFreePrice = _newFreePrice[1];
+
+        var _selectedFreeProduct = useState(null);
+        var selectedFreeProduct = _selectedFreeProduct[0];
+        var setSelectedFreeProduct = _selectedFreeProduct[1];
+
+        var _newFreeCount = useState('1');
+        var newFreeCount = _newFreeCount[0];
+        var setNewFreeCount = _newFreeCount[1];
+
+        var _freeDropdownOpen = useState(false);
+        var freeDropdownOpen = _freeDropdownOpen[0];
+        var setFreeDropdownOpen = _freeDropdownOpen[1];
 
         // Recetario: filtros, creación y edición
         var _recipeSearch = useState('');
@@ -4771,7 +5015,8 @@
 
           var itemsToBuy = [];
           var leftovers = [];
-          var totalCartCost = 0;
+          var menuCost = 0;
+          var manualCost = 0;
 
           var prodIds = Object.keys(neededTotals);
           for (var i = 0; i < prodIds.length; i++) {
@@ -4790,7 +5035,7 @@
               var totalProvided = inPantry + packsToBuy * prod.amount;
               var leftoverQty = Math.max(0, totalProvided - totalNeeded);
               var itemCost = packsToBuy * prod.price;
-              totalCartCost += itemCost;
+              menuCost += itemCost;
 
               itemsToBuy.push({
                 product: prod,
@@ -4813,7 +5058,7 @@
               }
             } else {
               var bulkCost = prod.amount > 0 ? (netNeeded / prod.amount) * prod.price : 0;
-              totalCartCost += bulkCost;
+              menuCost += bulkCost;
 
               itemsToBuy.push({
                 product: prod,
@@ -4829,14 +5074,16 @@
           }
 
           for (var f = 0; f < safeFree.length; f++) {
-            totalCartCost += Number(safeFree[f].price || 0);
+            manualCost += Number(safeFree[f].price || 0);
           }
 
           return {
             assignedCount: assignedCount,
             itemsToBuy: itemsToBuy,
             leftovers: leftovers,
-            totalCost: totalCartCost
+            menuCost: menuCost,
+            manualCost: manualCost,
+            totalCost: menuCost + manualCost
           };
         }
 
@@ -4974,7 +5221,7 @@
             : Math.round(missingSlotKcal);
           targetSecondKcal = Math.max(150, Math.min(550, targetSecondKcal));
 
-          var remainingBudget = Math.max(0, budget - shoppingAnalysis.totalCost).toFixed(2);
+          var remainingBudget = Math.max(0, budget - shoppingAnalysis.menuCost).toFixed(2);
           var leftoversText =
             shoppingAnalysis.leftovers.length > 0
               ? shoppingAnalysis.leftovers
@@ -4994,7 +5241,7 @@
               })
               .join(', ') || 'Ninguno';
 
-          var catalogSummary = products
+          var catalogSummary = getFoodCatalogProducts(products)
             .map(function (p) {
               return (
                 p.id +
@@ -5030,7 +5277,7 @@
             ' y acercar el día a 1.000–1.300 kcal/adulto).\n' +
             '- RACIÓN BASE OBLIGATORIA: cantidades de ingredientes en crudo EXACTAMENTE para 1 ADULTO (ZoLuKa multiplicará automáticamente por ' +
             currentServings.toFixed(1) + ' raciones equivalentes para ' + dinersLabel + ').\n' +
-            '- Margen de presupuesto semanal restante: ' + remainingBudget + ' €.\n' +
+            '- Margen de presupuesto semanal restante del menú: ' + remainingBudget + ' €.\n' +
             '- Sobrantes abiertos de la semana a aprovechar si encajan (sin reducir la ración): ' + leftoversText + '\n' +
             '- Stock en despensa: ' + pantryText + '\n' +
             '- Enfoque del menú: ' + menuFocus + '\n' +
@@ -5312,7 +5559,7 @@
               freeItems,
               freshDays
             );
-            var baseCost = baseMetrics.totalCost;
+            var baseCost = baseMetrics.menuCost;
             var currentSlotKcal = getPlanSlotKcal(nextPlan, dayName, slotName);
             var otherSlotName = slotName === 'Comida' ? 'Cena' : 'Comida';
             var otherSlotKcal = getPlanSlotKcal(nextPlan, dayName, otherSlotName);
@@ -5337,7 +5584,7 @@
                 freeItems,
                 freshDays
               );
-              var mCost = Math.max(0, simM.totalCost - baseCost);
+              var mCost = Math.max(0, simM.menuCost - baseCost);
               var sc = 0;
               if (combinedKcal >= targetMinKcal && combinedKcal <= targetMaxKcal) {
                 sc += 6.0;
@@ -5351,8 +5598,8 @@
               } else {
                 sc -= mCost * 0.7;
               }
-              if (simM.totalCost > activeBudget) {
-                sc -= 12 + (simM.totalCost - activeBudget) * 2.5;
+              if (simM.menuCost > activeBudget) {
+                sc -= 12 + (simM.menuCost - activeBudget) * 2.5;
               }
               var usedCnt = usageCount[cand.id] || 0;
               if (usedCnt >= 2) sc -= usedCnt * 1.8;
@@ -5389,7 +5636,7 @@
                 freeItems,
                 freshDays
               );
-              var currentCost = currentMetrics.totalCost;
+              var currentCost = currentMetrics.menuCost;
               var bestRec = null;
               var bestScore = -99999;
 
@@ -5404,7 +5651,7 @@
                   freeItems,
                   freshDays
                 );
-                var simCost = simMetrics.totalCost;
+                var simCost = simMetrics.menuCost;
                 var marginalCost = Math.max(0, simCost - currentCost);
 
                 var score = Math.random() * 1.0;
@@ -5502,8 +5749,8 @@
             freshDays
           );
 
-          if (finalMetrics.totalCost > activeBudget) {
-            for (var iter = 0; iter < 24 && finalMetrics.totalCost > activeBudget; iter++) {
+          if (finalMetrics.menuCost > activeBudget) {
+            for (var iter = 0; iter < 24 && finalMetrics.menuCost > activeBudget; iter++) {
               var bestSwapSafe = null;
               var bestSavingsSafe = 0.01;
               var bestSwapAny = null;
@@ -5541,7 +5788,7 @@
                         freeItems,
                         freshDays
                       );
-                      var rmSavings = finalMetrics.totalCost - rmMetrics.totalCost;
+                      var rmSavings = finalMetrics.menuCost - rmMetrics.menuCost;
                       var rmDayKcal = otherSlotKcal + otherInSameSlotKcal;
                       if (rmDayKcal >= 1000 && rmSavings > bestSavingsSafe) {
                         bestSavingsSafe = rmSavings;
@@ -5582,7 +5829,7 @@
                         freeItems,
                         freshDays
                       );
-                      var savings = finalMetrics.totalCost - testMetrics.totalCost;
+                      var savings = finalMetrics.menuCost - testMetrics.menuCost;
                       var newDayKcal = otherSlotKcal + otherInSameSlotKcal + (Number(cand.calories) || 0);
                       var tmTieBonus = getAppliancePriorityScore(cand, nextPlan) > 1.0 ? 0.05 : 0;
                       if (newDayKcal >= 1000 && savings + tmTieBonus > bestSavingsSafe) {
@@ -5624,12 +5871,12 @@
           setWeeklyPlan(nextPlan);
           persistAll({ weekStartDay: todayIdx, weeklyPlan: nextPlan });
           savePlanToHistory(nextPlan, resolvedRecipeMap, freshDays);
-          if (finalMetrics.totalCost <= activeBudget) {
+          if (finalMetrics.menuCost <= activeBudget) {
             notify(
               'Menú generado desde hoy (' +
                 freshDays[0] +
                 ') ajustado a presupuesto: ' +
-                formatEuro(finalMetrics.totalCost) +
+                formatEuro(finalMetrics.menuCost) +
                 ' / ' +
                 activeBudget +
                 ' €.'
@@ -5637,7 +5884,7 @@
           } else {
             notify(
               'Menú optimizado al mínimo posible (' +
-                formatEuro(finalMetrics.totalCost) +
+                formatEuro(finalMetrics.menuCost) +
                 ' frente a ' +
                 activeBudget +
                 ' €). Revisa tu presupuesto o filtros.'
@@ -5661,12 +5908,13 @@
             }
           }
           for (var e = 0; e < list.length; e++) {
+            if (isNonFoodProduct(list[e])) continue;
             if (normalizeText(list[e].name) === normIng) {
               return list[e];
             }
           }
           for (var i = 0; i < list.length; i++) {
-            if (isExcludedFromShopping(list[i])) continue;
+            if (isExcludedFromShopping(list[i]) || isNonFoodProduct(list[i])) continue;
             var pNorm = normalizeText(list[i].name);
             if (pNorm.indexOf(normIng) !== -1 || normIng.indexOf(pNorm) !== -1) {
               return list[i];
@@ -5987,7 +6235,7 @@
               : 'Chef ZoLuKa diseñando tu semana desde ' + freshDays[0] + '...'
           );
 
-          var catalogSummary = products
+          var catalogSummary = getFoodCatalogProducts(products)
             .map(function (p) {
               return (
                 p.id +
@@ -6197,15 +6445,15 @@
                 });
             })
             .then(function (calorieCheckedState) {
-              if (calorieCheckedState.metrics.totalCost <= activeBudget) {
+              if (calorieCheckedState.metrics.menuCost <= activeBudget) {
                 return { state: calorieCheckedState, wasAdjusted: false };
               }
 
               // Paso 3: Reajuste automático con Chef ZoLuKa por presupuesto real
-              var excess = (calorieCheckedState.metrics.totalCost - activeBudget).toFixed(2);
+              var excess = (calorieCheckedState.metrics.menuCost - activeBudget).toFixed(2);
               setAiWeekStatus(
                 'El menú suma ' +
-                  formatEuro(calorieCheckedState.metrics.totalCost) +
+                  formatEuro(calorieCheckedState.metrics.menuCost) +
                   ' (límite ' +
                   activeBudget +
                   ' €). Reajustando automáticamente con Chef ZoLuKa...'
@@ -6224,7 +6472,7 @@
 
               var retryPrompt =
                 'El menú semanal propuesto cuesta ' +
-                calorieCheckedState.metrics.totalCost.toFixed(2) +
+                calorieCheckedState.metrics.menuCost.toFixed(2) +
                 ' € en carrito real para ' +
                 dinersLabel +
                 ', pero el presupuesto máximo es ' +
@@ -6275,7 +6523,7 @@
               )
                 .then(function (retryReply) {
                   var retryState = buildAiWeekState(retryReply, freshDays, recipes, products, currentServings);
-                  if (retryState.metrics.totalCost < calorieCheckedState.metrics.totalCost) {
+                  if (retryState.metrics.menuCost < calorieCheckedState.metrics.menuCost) {
                     return { state: retryState, wasAdjusted: true };
                   }
                   return { state: calorieCheckedState, wasAdjusted: true };
@@ -6303,11 +6551,11 @@
               setAiWeekGenerating(false);
               setAiWeekStatus('');
 
-              if (finalMetrics.totalCost <= activeBudget) {
+              if (finalMetrics.menuCost <= activeBudget) {
                 if (result.wasAdjusted) {
                   notify(
                     '¡Menú Chef ZoLuKa reajustado automáticamente al presupuesto (' +
-                      formatEuro(finalMetrics.totalCost) +
+                      formatEuro(finalMetrics.menuCost) +
                       ' / ' +
                       activeBudget +
                       ' €)!'
@@ -6315,7 +6563,7 @@
                 } else {
                   notify(
                     '¡Menú Chef ZoLuKa generado y ajustado a tu presupuesto (' +
-                      formatEuro(finalMetrics.totalCost) +
+                      formatEuro(finalMetrics.menuCost) +
                       ' / ' +
                       activeBudget +
                       ' €)!'
@@ -6324,7 +6572,7 @@
               } else {
                 notify(
                   'Menú Chef ZoLuKa reajustado al mínimo posible (' +
-                    formatEuro(finalMetrics.totalCost) +
+                    formatEuro(finalMetrics.menuCost) +
                     ' frente a ' +
                     activeBudget +
                     ' €). Revisa tu presupuesto o filtros.'
@@ -6542,7 +6790,7 @@
                   .join(', ')
               : 'Ninguno por ahora';
 
-          var catalogSummary = products
+          var catalogSummary = getFoodCatalogProducts(products)
             .map(function (p) {
               return (
                 p.id +
@@ -6562,7 +6810,7 @@
 
           var contextPrompt =
             'Contexto en ZoLuKa:\n' +
-            '- Presupuesto semanal: ' + budget + ' € (gasto actual: ' + shoppingAnalysis.totalCost.toFixed(2) + ' €)\n' +
+            '- Presupuesto semanal del menú: ' + budget + ' € (gasto actual del menú: ' + shoppingAnalysis.menuCost.toFixed(2) + ' €)\n' +
             '- Comensales: ' + formatDinersLabel(adults, kids1to3, kids4to8, kids9to12) + ' (' + currentServings.toFixed(1) + ' raciones equivalentes)\n' +
             '- Enfoque del menú: ' + menuFocus + '\n' +
             '- Dietas y preferencias: ' + (selectedDiets.join(', ') || 'Ninguna') + '\n' +
@@ -6972,15 +7220,21 @@
 
         function parseTicketWithGemini(partsArray) {
           var ticketPrompt =
-            'Analiza este ticket de supermercado en España y extrae ÚNICAMENTE los productos ALIMENTARIOS (comida y bebida básica de cocina).\n' +
-            'IGNORA por completo bolsas, higiene, droguería, limpieza, papel, servilletas, descuentos, cupones, IVA, subtotales y totales.\n' +
-            'REGLA CRÍTICA DE CANTIDADES Y PRECIOS:\n' +
-            '- Distingue SIEMPRE cuántas unidades o envases se han comprado en cada línea (ej.: "20 YOGUR NATURAL 6,00" -> quantity: 20, lineTotalPrice: 6.00, unitPricePrinted: 0.30, packAmount: 1, unit: "ud").\n' +
-            '- Si es un envase con peso/volumen (ej.: "2 PECHUGA POLLO 500G 7,90" -> quantity: 2, lineTotalPrice: 7.90, unitPricePrinted: 3.95, packaged: true, packAmount: 500, unit: "g", format: "500 g").\n' +
-            '- Si es un producto a granel al peso (ej.: "0,640 kg TOMATE 1,44 € (2,25 €/kg)" -> packaged: false, bulkWeight: 640, lineTotalPrice: 1.44, unitPricePrinted: 2.25, packAmount: 1000, unit: "g", format: "a granel").\n' +
-            '- Si es líquido (ej.: "6 LECHE SEMI 1L 5,70" -> quantity: 6, lineTotalPrice: 5.70, unitPricePrinted: 0.95, packaged: true, packAmount: 1000, unit: "ml", format: "1 L").\n' +
+            'Analiza este ticket de supermercado en España y extrae TODOS los productos comprados, tanto ALIMENTACIÓN como LIMPIEZA, HIGIENE y HOGAR (papel higiénico, papel de cocina, detergente, suavizante, gel, champú, lavavajillas, bolsas de basura, etc.).\n' +
+            'IGNORA únicamente bolsas de compra/camiseta de caja, descuentos, cupones, promociones negativas, IVA, base imponible, subtotales, totales, tarjeta, efectivo, cambio y datos de tienda.\n' +
+            'REGLA CRÍTICA DE ENVASES COMPRADOS ("quantity") VS. UNIDADES DENTRO DEL ENVASE ("packAmount"):\n' +
+            '- NUNCA confundas el número de rollos, pastillas, cápsulas o unidades de un paquete con la cantidad comprada. En productos envasados guarda SIEMPRE el precio TOTAL de UN envase completo en unitPricePrinted.\n' +
+            '- Ej. papel higiénico 1 paquete de 12 rollos: "1 PAPEL HIGIENICO 12 ROLLOS 4,80" -> {"name":"Papel higiénico","quantity":1,"lineTotalPrice":4.80,"unitPricePrinted":4.80,"packaged":true,"packAmount":12,"bulkWeight":null,"format":"12 rollos","unit":"ud","category":"Hogar"}.\n' +
+            '- Ej. papel higiénico 2 paquetes de 6 rollos: "2 PAPEL HIGIENICO 6R 6,00" -> {"name":"Papel higiénico","quantity":2,"lineTotalPrice":6.00,"unitPricePrinted":3.00,"packaged":true,"packAmount":6,"bulkWeight":null,"format":"6 rollos","unit":"ud","category":"Hogar"}.\n' +
+            '- Ej. cápsulas detergente: "1 DETERGENTE CAPSULAS 30 LAV 8,95" -> {"name":"Detergente cápsulas","quantity":1,"lineTotalPrice":8.95,"unitPricePrinted":8.95,"packaged":true,"packAmount":30,"bulkWeight":null,"format":"30 cápsulas","unit":"ud","category":"Limpieza"}.\n' +
+            '- Ej. gel/líquido higiene: "1 GEL BANO 750 ML 2,15" -> {"name":"Gel de baño","quantity":1,"lineTotalPrice":2.15,"unitPricePrinted":2.15,"packaged":true,"packAmount":750,"bulkWeight":null,"format":"750 ml","unit":"ml","category":"Higiene"}.\n' +
+            '- Ej. yogures sueltos: "20 YOGUR NATURAL 6,00" -> quantity: 20, lineTotalPrice: 6.00, unitPricePrinted: 0.30, packAmount: 1, format: "1 ud", unit: "ud", category: "Lácteos y Huevos".\n' +
+            '- Ej. carne envasada: "2 PECHUGA POLLO 500G 7,90" -> quantity: 2, lineTotalPrice: 7.90, unitPricePrinted: 3.95, packaged: true, packAmount: 500, format: "500 g", unit: "g", category: "Carnes y Aves".\n' +
+            '- Ej. a granel al peso: "0,640 kg TOMATE 1,44 € (2,25 €/kg)" -> packaged: false, bulkWeight: 640, lineTotalPrice: 1.44, unitPricePrinted: 2.25, packAmount: 1000, format: "a granel", unit: "g", category: "Fruta y Verdura".\n' +
+            '- Ej. bricks leche: "6 LECHE SEMI 1L 5,70" -> quantity: 6, lineTotalPrice: 5.70, unitPricePrinted: 0.95, packaged: true, packAmount: 1000, format: "1 L", unit: "ml", category: "Lácteos y Huevos".\n' +
+            'Usa exactamente las categorías "Limpieza", "Higiene" o "Hogar" para productos no alimentarios, y categorías de alimentación normales para comida/bebida.\n' +
             'Devuelve ÚNICAMENTE un array JSON válido (sin bloques markdown ni texto adicional) con este formato exacto:\n' +
-            '[{"name":"Nombre limpio del alimento","quantity":1,"lineTotalPrice":3.95,"unitPricePrinted":3.95,"packaged":true,"packAmount":500,"bulkWeight":null,"format":"500 g","unit":"g","category":"Carnes y Aves"}]\n' +
+            '[{"name":"Nombre limpio sin repetir el formato","quantity":1,"lineTotalPrice":3.95,"unitPricePrinted":3.95,"packaged":true,"packAmount":500,"bulkWeight":null,"format":"500 g","unit":"g","category":"Carnes y Aves"}]\n' +
             'Usa unit exclusivamente entre "g", "ml" o "ud".';
 
           var allParts = partsArray.concat([{ text: ticketPrompt }]);
@@ -7022,7 +7276,7 @@
                 setTicketLoading(false);
                 setTicketStatusText('');
                 if (items.length === 0) {
-                  setTicketError('No se detectaron productos alimentarios con precio en el texto.');
+                  setTicketError('No se detectaron productos con precio en el texto.');
                 } else {
                   setTicketPreviewItems(items);
                 }
@@ -7097,7 +7351,7 @@
                     setTicketLoading(false);
                     setTicketStatusText('');
                     if (!items || items.length === 0) {
-                      setTicketError('No se encontraron alimentos con precio en el PDF. Prueba a subir una foto o pegar el texto.');
+                      setTicketError('No se encontraron productos con precio en el PDF. Prueba a subir una foto o pegar el texto.');
                     } else {
                       setTicketPreviewItems(items);
                     }
@@ -7138,7 +7392,7 @@
                   setTicketLoading(false);
                   setTicketStatusText('');
                   if (!items || items.length === 0) {
-                    setTicketError('No se pudieron leer productos alimentarios en la imagen.');
+                    setTicketError('No se pudieron leer productos en la imagen.');
                   } else {
                     setTicketPreviewItems(items);
                   }
@@ -7180,7 +7434,12 @@
               }
             }
             if (matchedIndex === -1) {
-              matchedIndex = findMatchingCatalogProductForTicket(item.name, updatedProducts);
+              matchedIndex = findMatchingCatalogProductForTicket(item.name, updatedProducts, {
+                nonFood: isNonFoodCategory(item.category),
+                unit: item.unit,
+                amount: item.amount,
+                packaged: item.packaged
+              });
             }
 
             if (matchedIndex !== -1) {
@@ -7337,21 +7596,88 @@
           return item.product.icon + ' ' + formatBulkWeight(item.netNeeded, item.product.unit) + ' de ' + item.product.name;
         }
 
-        function handleAddFreeItem(ev) {
-          ev.preventDefault();
-          if (!newFreeName.trim()) return;
-          var created = {
-            id: 'free_' + Date.now(),
-            name: newFreeName.trim(),
-            qty: newFreeQty.trim() || '1 ud',
-            price: parseFloat(String(newFreePrice || '0').replace(',', '.')) || 0
-          };
-          var nextFree = freeItems.concat([created]);
-          setFreeItems(nextFree);
-          persistAll({ freeItems: nextFree });
+        function handleSelectFreeCatalogProduct(prod) {
+          if (!prod) return;
+          setSelectedFreeProduct(prod);
+          setNewFreeName(prod.name);
+          setFreeDropdownOpen(false);
+          setNewFreeCount(prod.packaged !== false ? '1' : '500');
+        }
+
+        function handleClearSelectedFreeProduct() {
+          setSelectedFreeProduct(null);
           setNewFreeName('');
           setNewFreeQty('1 ud');
           setNewFreePrice('');
+          setNewFreeCount('1');
+          setFreeDropdownOpen(false);
+        }
+
+        function computeSelectedFreeItemTotal(prod, rawCount) {
+          if (!prod) return 0;
+          if (prod.packaged !== false) {
+            var packs = Math.max(1, parseInt(rawCount, 10) || 1);
+            return Math.round(packs * Number(prod.price || 0) * 100) / 100;
+          }
+          var qtyBase = Math.max(0, parseFloat(String(rawCount || '0').replace(',', '.')) || 0);
+          var refAmt = Number(prod.amount) > 0 ? Number(prod.amount) : 1000;
+          return Math.round((qtyBase / refAmt) * Number(prod.price || 0) * 100) / 100;
+        }
+
+        function handleAddFreeItem(ev) {
+          ev.preventDefault();
+          var created;
+
+          if (selectedFreeProduct) {
+            var prod = selectedFreeProduct;
+            var isPkg = prod.packaged !== false;
+            var calcPrice = computeSelectedFreeItemTotal(prod, newFreeCount);
+            var qtyLabel;
+
+            if (isPkg) {
+              var packCount = Math.max(1, parseInt(newFreeCount, 10) || 1);
+              var nameHasFmt =
+                prod.format &&
+                normalizeText(prod.name).indexOf(normalizeText(prod.format)) !== -1;
+              if (nameHasFmt) {
+                qtyLabel = packCount === 1 ? '1 envase' : packCount + ' envases';
+              } else {
+                qtyLabel =
+                  (packCount === 1 ? '1 envase' : packCount + ' envases') +
+                  (prod.format ? ' · ' + prod.format : '');
+              }
+            } else {
+              var bulkQty = Math.max(1, Math.round(parseFloat(String(newFreeCount || '0').replace(',', '.')) || 500));
+              qtyLabel = formatBulkWeight(bulkQty, prod.unit || 'g');
+            }
+
+            created = {
+              id: 'free_' + Date.now(),
+              productId: prod.id,
+              icon: prod.icon || '',
+              name: prod.name,
+              qty: qtyLabel,
+              price: calcPrice
+            };
+          } else {
+            if (!newFreeName.trim()) return;
+            created = {
+              id: 'free_' + Date.now(),
+              name: newFreeName.trim(),
+              qty: newFreeQty.trim() || '1 ud',
+              price: parseFloat(String(newFreePrice || '0').replace(',', '.')) || 0
+            };
+          }
+
+          var nextFree = freeItems.concat([created]);
+          setFreeItems(nextFree);
+          persistAll({ freeItems: nextFree });
+          setSelectedFreeProduct(null);
+          setNewFreeName('');
+          setNewFreeQty('1 ud');
+          setNewFreePrice('');
+          setNewFreeCount('1');
+          setFreeDropdownOpen(false);
           notify('Artículo añadido a la lista.');
         }
 
@@ -7412,11 +7738,15 @@
             lines.push('*Otros artículos:*');
             for (var j = 0; j < pendingFree.length; j++) {
               var fr = pendingFree[j];
-              lines.push('• ' + fr.name + ' (' + fr.qty + ')' + (fr.price > 0 ? ' — ' + formatEuro(fr.price) : ''));
+              lines.push('• ' + (fr.icon ? fr.icon + ' ' : '') + fr.name + ' (' + fr.qty + ')' + (fr.price > 0 ? ' — ' + formatEuro(fr.price) : ''));
             }
           }
 
           lines.push('');
+          if (shoppingAnalysis.manualCost > 0) {
+            lines.push('• Menú semanal: ' + formatEuro(shoppingAnalysis.menuCost));
+            lines.push('• Añadidos manualmente: ' + formatEuro(shoppingAnalysis.manualCost));
+          }
           lines.push('💶 *Total estimado:* ' + formatEuro(shoppingAnalysis.totalCost));
           return lines.join('\n');
         }
@@ -7731,8 +8061,9 @@
             });
         }, [recipes, resolvedRecipeMap, recipeSearch, recipeCategoryFilter]);
 
-        var budgetRatio = budget > 0 ? Math.min(100, Math.round((shoppingAnalysis.totalCost / budget) * 100)) : 0;
-        var overBudget = shoppingAnalysis.totalCost > budget;
+        var combinedBudget = budget + shoppingAnalysis.manualCost;
+        var budgetRatio = budget > 0 ? Math.min(100, Math.round((shoppingAnalysis.menuCost / budget) * 100)) : 0;
+        var overBudget = shoppingAnalysis.menuCost > budget;
 
         // Interruptor reutilizable de Inspiración Web (recetas reales + filtro anti-repetición 3 semanas)
         function renderWebInspirationToggle() {
@@ -8012,7 +8343,13 @@
                       ? 'bg-[#F9ECEA] text-[#A14A45] border-[#E0B1AD]'
                       : 'bg-[#E5ECE6] text-[#4A6B5D] border-[#CAD7CC]')
                 },
-                h('span', null, Math.round(shoppingAnalysis.totalCost) + ' / ' + budget + ' €'),
+                h(
+                  'span',
+                  null,
+                  activeTab === 'compra' && shoppingAnalysis.manualCost > 0
+                    ? Math.round(shoppingAnalysis.totalCost) + ' / ' + Math.round(combinedBudget) + ' €'
+                    : Math.round(shoppingAnalysis.menuCost) + ' / ' + budget + ' €'
+                ),
                 h(SvgIcon, { name: 'sliders', className: 'w-3.5 h-3.5' })
               )
             )
@@ -8518,13 +8855,39 @@
                       { className: 'flex items-center justify-between' },
                       h(
                         'div',
-                        null,
-                        h('span', { className: 'text-[11px] font-bold text-[#5D6E66] uppercase' }, 'Total estimado'),
+                        { className: 'min-w-0 pr-2' },
+                        h(
+                          'span',
+                          { className: 'text-[11px] font-bold text-[#5D6E66] uppercase' },
+                          shoppingAnalysis.manualCost > 0 ? 'Total compra' : 'Total estimado'
+                        ),
                         h(
                           'p',
                           { className: 'text-xl font-extrabold text-[#24332C]' },
-                          formatEuro(shoppingAnalysis.totalCost) + ' / ' + budget + ' €'
-                        )
+                          formatEuro(shoppingAnalysis.totalCost) +
+                            ' / ' +
+                            (shoppingAnalysis.manualCost > 0 ? formatEuro(combinedBudget) : budget + ' €')
+                        ),
+                        shoppingAnalysis.manualCost > 0
+                          ? h(
+                              'p',
+                              {
+                                className:
+                                  'text-[11px] font-semibold text-[#5D6E66] mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5'
+                              },
+                              h(
+                                'span',
+                                { className: overBudget ? 'text-[#A14A45] font-bold' : '' },
+                                'Menú: ' + formatEuro(shoppingAnalysis.menuCost) + ' / ' + budget + ' €'
+                              ),
+                              h('span', null, '·'),
+                              h(
+                                'span',
+                                { className: 'text-[#4A6B5D] font-bold' },
+                                'Manuales: +' + formatEuro(shoppingAnalysis.manualCost)
+                              )
+                            )
+                          : null
                       ),
                       h(
                         'button',
@@ -8703,116 +9066,376 @@
                         )
                   ),
 
-                  // Artículos libres persistentes
-                  h(
-                    'div',
-                    { className: 'bg-white rounded-3xl p-4 border border-[#E3E6DF] space-y-3 shadow-sm' },
-                    h('h3', { className: 'text-sm font-extrabold text-[#24332C]' }, 'Artículos sueltos / libres'),
-                    h(
-                      'form',
-                      { onSubmit: handleAddFreeItem, className: 'flex flex-wrap gap-2' },
-                      h('input', {
-                        type: 'text',
-                        value: newFreeName,
-                        onChange: function (ev) {
-                          setNewFreeName(ev.target.value);
-                        },
-                        placeholder: 'Ej. Café, papel cocina...',
-                        className:
-                          'flex-1 min-w-[140px] px-3 py-2 rounded-xl bg-[#F7F6F2] border border-[#DCE1DA] text-xs'
-                      }),
-                      h('input', {
-                        type: 'text',
-                        value: newFreeQty,
-                        onChange: function (ev) {
-                          setNewFreeQty(ev.target.value);
-                        },
-                        placeholder: 'Cant.',
-                        className: 'w-16 px-2.5 py-2 rounded-xl bg-[#F7F6F2] border border-[#DCE1DA] text-xs'
-                      }),
-                      h('input', {
-                        type: 'number',
-                        step: '0.01',
-                        value: newFreePrice,
-                        onChange: function (ev) {
-                          setNewFreePrice(ev.target.value);
-                        },
-                        placeholder: '€',
-                        className: 'w-16 px-2.5 py-2 rounded-xl bg-[#F7F6F2] border border-[#DCE1DA] text-xs'
-                      }),
+                  // Artículos sueltos / libres con buscador en el catálogo (comida, limpieza, higiene y hogar)
+                  (function () {
+                    var normFreeQ = normalizeText(newFreeName);
+                    var qTokens = normFreeQ ? normFreeQ.split(/\s+/).filter(Boolean) : [];
+                    var freeMatches = [];
+
+                    if (!selectedFreeProduct && qTokens.length > 0) {
+                      freeMatches = products
+                        .filter(function (pr) {
+                          if (!pr || isExcludedFromShopping(pr)) return false;
+                          var hay = normalizeText(
+                            (pr.name || '') + ' ' + (pr.format || '') + ' ' + (pr.category || '')
+                          );
+                          for (var ti = 0; ti < qTokens.length; ti++) {
+                            if (hay.indexOf(qTokens[ti]) === -1) return false;
+                          }
+                          return true;
+                        })
+                        .sort(function (a, b) {
+                          var na = normalizeText(a.name);
+                          var nb = normalizeText(b.name);
+                          var aStarts = na.indexOf(normFreeQ) === 0 ? 0 : 1;
+                          var bStarts = nb.indexOf(normFreeQ) === 0 ? 0 : 1;
+                          if (aStarts !== bStarts) return aStarts - bStarts;
+                          return na.length - nb.length;
+                        })
+                        .slice(0, 10);
+                    }
+
+                    var selTotalPrice = selectedFreeProduct
+                      ? computeSelectedFreeItemTotal(selectedFreeProduct, newFreeCount)
+                      : 0;
+
+                    return h(
+                      'div',
+                      { className: 'bg-white rounded-3xl p-4 border border-[#E3E6DF] space-y-3 shadow-sm' },
                       h(
-                        'button',
-                        {
-                          type: 'submit',
-                          className:
-                            'px-3.5 py-2 rounded-xl bg-[#4A6B5D] text-white text-xs font-extrabold cursor-pointer'
-                        },
-                        '+'
-                      )
-                    ),
-                    freeItems.length > 0
-                      ? h(
-                          'div',
-                          { className: 'space-y-1.5' },
-                          freeItems.map(function (fr) {
-                            var fChecked = !!checkedItems[fr.id];
-                            return h(
+                        'div',
+                        null,
+                        h('h3', { className: 'text-sm font-extrabold text-[#24332C]' }, 'Artículos sueltos / libres'),
+                        h(
+                          'p',
+                          { className: 'text-[11px] text-[#5D6E66] mt-0.5' },
+                          'Elige del catálogo con su precio real o escríbelo manualmente (precio opcional)'
+                        )
+                      ),
+
+                      selectedFreeProduct
+                        ? h(
+                            'form',
+                            {
+                              onSubmit: handleAddFreeItem,
+                              className: 'p-3 rounded-2xl bg-[#ECF2EC] border border-[#C6D5C7] space-y-2.5'
+                            },
+                            h(
                               'div',
-                              {
-                                key: fr.id,
-                                className:
-                                  'p-2.5 rounded-2xl bg-[#FAFBF9] border border-[#DCE3DC] flex items-center justify-between gap-2'
-                              },
+                              { className: 'flex items-start justify-between gap-2' },
                               h(
                                 'div',
-                                {
-                                  onClick: function () {
-                                    toggleCheckItem(fr.id);
-                                  },
-                                  className: 'flex items-center gap-2 flex-1 cursor-pointer'
-                                },
-                                h('input', {
-                                  type: 'checkbox',
-                                  checked: fChecked,
-                                  onChange: function () {},
-                                  className: 'accent-[#4A6B5D]'
-                                }),
+                                { className: 'min-w-0' },
                                 h(
-                                  'span',
-                                  {
-                                    className:
-                                      'text-xs font-semibold ' + (fChecked ? 'line-through text-[#7B8B83]' : '')
-                                  },
-                                  fr.name + ' (' + fr.qty + ')'
+                                  'p',
+                                  { className: 'text-xs font-extrabold text-[#24332C] truncate' },
+                                  (selectedFreeProduct.icon ? selectedFreeProduct.icon + ' ' : '') +
+                                    selectedFreeProduct.name
+                                ),
+                                h(
+                                  'p',
+                                  { className: 'text-[11px] font-semibold text-[#4A6B5D]' },
+                                  formatUnitPriceLabel(
+                                    selectedFreeProduct.price,
+                                    selectedFreeProduct.amount,
+                                    selectedFreeProduct.unit,
+                                    selectedFreeProduct.packaged,
+                                    selectedFreeProduct.format
+                                  )
                                 )
                               ),
                               h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  onClick: handleClearSelectedFreeProduct,
+                                  className:
+                                    'px-2.5 py-1 rounded-xl bg-white border border-[#C6D5C7] text-[10px] font-extrabold text-[#5D6E66] shrink-0 cursor-pointer'
+                                },
+                                'Cambiar'
+                              )
+                            ),
+                            h(
+                              'div',
+                              { className: 'flex flex-wrap items-center justify-between gap-2' },
+                              h(
                                 'div',
-                                { className: 'flex items-center gap-2' },
-                                fr.price > 0
-                                  ? h(
-                                      'span',
-                                      { className: 'text-xs font-bold text-[#4A6B5D]' },
-                                      formatEuro(fr.price)
-                                    )
-                                  : null,
+                                { className: 'flex items-center gap-1.5' },
                                 h(
                                   'button',
                                   {
                                     type: 'button',
                                     onClick: function () {
-                                      handleRemoveFreeItem(fr.id);
+                                      if (selectedFreeProduct.packaged !== false) {
+                                        var curP = Math.max(1, parseInt(newFreeCount, 10) || 1);
+                                        setNewFreeCount(String(Math.max(1, curP - 1)));
+                                      } else {
+                                        var curB = Math.max(50, parseInt(newFreeCount, 10) || 500);
+                                        setNewFreeCount(String(Math.max(50, curB - 100)));
+                                      }
                                     },
-                                    className: 'p-1 text-[#A14A45] cursor-pointer'
+                                    className:
+                                      'w-8 h-8 rounded-xl bg-white border border-[#C6D5C7] text-[#4A6B5D] font-extrabold text-sm cursor-pointer'
                                   },
-                                  h(SvgIcon, { name: 'trash', className: 'w-3.5 h-3.5' })
+                                  '−'
+                                ),
+                                h('input', {
+                                  type: 'number',
+                                  min: selectedFreeProduct.packaged !== false ? '1' : '50',
+                                  step: selectedFreeProduct.packaged !== false ? '1' : '50',
+                                  value: newFreeCount,
+                                  onChange: function (ev) {
+                                    setNewFreeCount(ev.target.value);
+                                  },
+                                  className:
+                                    'w-16 px-2 py-1.5 rounded-xl bg-white border border-[#C6D5C7] text-xs font-extrabold text-center'
+                                }),
+                                h(
+                                  'button',
+                                  {
+                                    type: 'button',
+                                    onClick: function () {
+                                      if (selectedFreeProduct.packaged !== false) {
+                                        var curP2 = Math.max(1, parseInt(newFreeCount, 10) || 1);
+                                        setNewFreeCount(String(curP2 + 1));
+                                      } else {
+                                        var curB2 = Math.max(50, parseInt(newFreeCount, 10) || 500);
+                                        setNewFreeCount(String(curB2 + 100));
+                                      }
+                                    },
+                                    className:
+                                      'w-8 h-8 rounded-xl bg-white border border-[#C6D5C7] text-[#4A6B5D] font-extrabold text-sm cursor-pointer'
+                                  },
+                                  '+'
+                                ),
+                                h(
+                                  'span',
+                                  { className: 'text-[11px] font-bold text-[#5D6E66] pl-0.5' },
+                                  selectedFreeProduct.packaged !== false
+                                    ? (parseInt(newFreeCount, 10) || 1) === 1
+                                      ? 'envase'
+                                      : 'envases'
+                                    : selectedFreeProduct.unit || 'g'
+                                )
+                              ),
+                              h(
+                                'div',
+                                { className: 'flex items-center gap-2' },
+                                h(
+                                  'span',
+                                  { className: 'text-sm font-extrabold text-[#4A6B5D]' },
+                                  formatEuro(selTotalPrice)
+                                ),
+                                h(
+                                  'button',
+                                  {
+                                    type: 'submit',
+                                    className:
+                                      'px-4 py-2 rounded-xl bg-[#4A6B5D] text-white text-xs font-extrabold cursor-pointer'
+                                  },
+                                  'Añadir'
                                 )
                               )
-                            );
-                          })
-                        )
-                      : null
-                  ),
+                            )
+                          )
+                        : h(
+                            'div',
+                            { className: 'relative space-y-2' },
+                            h(
+                              'form',
+                              { onSubmit: handleAddFreeItem, className: 'flex flex-wrap gap-2' },
+                              h('input', {
+                                type: 'text',
+                                value: newFreeName,
+                                onFocus: function () {
+                                  if (newFreeName.trim()) setFreeDropdownOpen(true);
+                                },
+                                onBlur: function () {
+                                  setTimeout(function () {
+                                    setFreeDropdownOpen(false);
+                                  }, 160);
+                                },
+                                onChange: function (ev) {
+                                  var val = ev.target.value;
+                                  setNewFreeName(val);
+                                  setSelectedFreeProduct(null);
+                                  setFreeDropdownOpen(val.trim().length > 0);
+                                },
+                                placeholder: 'Buscar o escribir (ej. papel higiénico, café...)',
+                                className:
+                                  'flex-1 min-w-[160px] px-3 py-2 rounded-xl bg-[#F7F6F2] border border-[#DCE1DA] text-xs'
+                              }),
+                              h('input', {
+                                type: 'text',
+                                value: newFreeQty,
+                                onChange: function (ev) {
+                                  setNewFreeQty(ev.target.value);
+                                },
+                                placeholder: 'Cant.',
+                                className: 'w-16 px-2.5 py-2 rounded-xl bg-[#F7F6F2] border border-[#DCE1DA] text-xs'
+                              }),
+                              h('input', {
+                                type: 'number',
+                                step: '0.01',
+                                value: newFreePrice,
+                                onChange: function (ev) {
+                                  setNewFreePrice(ev.target.value);
+                                },
+                                placeholder: '€ opc.',
+                                className: 'w-16 px-2 py-2 rounded-xl bg-[#F7F6F2] border border-[#DCE1DA] text-xs'
+                              }),
+                              h(
+                                'button',
+                                {
+                                  type: 'submit',
+                                  className:
+                                    'px-3.5 py-2 rounded-xl bg-[#4A6B5D] text-white text-xs font-extrabold cursor-pointer'
+                                },
+                                '+'
+                              )
+                            ),
+                            freeDropdownOpen && qTokens.length > 0
+                              ? freeMatches.length > 0
+                                ? h(
+                                    'div',
+                                    {
+                                      className:
+                                        'max-h-56 overflow-y-auto rounded-2xl bg-[#FAFBF9] border border-[#C6D5C7] divide-y divide-[#E3E6DF] shadow-md'
+                                    },
+                                    freeMatches.map(function (pr) {
+                                      var isPkgPr = pr.packaged !== false;
+                                      var subRate = '';
+                                      if (isPkgPr) {
+                                        if (pr.unit === 'ud' && pr.amount > 1) {
+                                          subRate = formatEuro(pr.price / pr.amount) + '/ud';
+                                        } else if (pr.unit === 'g' && pr.amount > 0) {
+                                          subRate = formatEuro((pr.price / pr.amount) * 1000) + '/kg';
+                                        } else if (pr.unit === 'ml' && pr.amount > 0) {
+                                          subRate = formatEuro((pr.price / pr.amount) * 1000) + '/L';
+                                        }
+                                      }
+                                      return h(
+                                        'button',
+                                        {
+                                          key: pr.id,
+                                          type: 'button',
+                                          onMouseDown: function (ev) {
+                                            ev.preventDefault();
+                                          },
+                                          onClick: function () {
+                                            handleSelectFreeCatalogProduct(pr);
+                                          },
+                                          className:
+                                            'w-full px-3 py-2.5 text-left flex items-center justify-between gap-2 hover:bg-[#ECF2EC] transition cursor-pointer'
+                                        },
+                                        h(
+                                          'div',
+                                          { className: 'min-w-0' },
+                                          h(
+                                            'p',
+                                            { className: 'text-xs font-bold text-[#24332C] truncate' },
+                                            (pr.icon ? pr.icon + ' ' : '') + pr.name
+                                          ),
+                                          h(
+                                            'p',
+                                            { className: 'text-[10px] text-[#6F8078] truncate' },
+                                            (pr.category || 'Catálogo') +
+                                              ' · ' +
+                                              (isPkgPr ? 'envase ' + (pr.format || pr.amount + ' ' + pr.unit) : 'a granel')
+                                          )
+                                        ),
+                                        h(
+                                          'div',
+                                          { className: 'text-right shrink-0' },
+                                          h(
+                                            'p',
+                                            { className: 'text-xs font-extrabold text-[#4A6B5D]' },
+                                            isPkgPr
+                                              ? formatEuro(pr.price)
+                                              : formatEuro(pr.price) + '/' + (pr.unit === 'ml' ? 'L' : 'kg')
+                                          ),
+                                          subRate
+                                            ? h('p', { className: 'text-[10px] text-[#6F8078]' }, subRate)
+                                            : null
+                                        )
+                                      );
+                                    })
+                                  )
+                                : h(
+                                    'p',
+                                    {
+                                      className:
+                                        'text-[11px] text-[#5D6E66] bg-[#F7F6F2] px-3 py-2 rounded-xl border border-[#E3E6DF]'
+                                    },
+                                    'No aparece en el catálogo. Pulsa + para añadirlo manualmente con las unidades indicadas (el precio es opcional).'
+                                  )
+                              : null
+                          ),
+
+                      freeItems.length > 0
+                        ? h(
+                            'div',
+                            { className: 'space-y-1.5' },
+                            freeItems.map(function (fr) {
+                              var fChecked = !!checkedItems[fr.id];
+                              return h(
+                                'div',
+                                {
+                                  key: fr.id,
+                                  className:
+                                    'p-2.5 rounded-2xl bg-[#FAFBF9] border border-[#DCE3DC] flex items-center justify-between gap-2'
+                                },
+                                h(
+                                  'div',
+                                  {
+                                    onClick: function () {
+                                      toggleCheckItem(fr.id);
+                                    },
+                                    className: 'flex items-center gap-2 flex-1 min-w-0 cursor-pointer'
+                                  },
+                                  h('input', {
+                                    type: 'checkbox',
+                                    checked: fChecked,
+                                    onChange: function () {},
+                                    className: 'accent-[#4A6B5D]'
+                                  }),
+                                  h(
+                                    'span',
+                                    {
+                                      className:
+                                        'text-xs font-semibold truncate ' + (fChecked ? 'line-through text-[#7B8B83]' : '')
+                                    },
+                                    (fr.icon ? fr.icon + ' ' : '') + fr.name + ' (' + fr.qty + ')'
+                                  )
+                                ),
+                                h(
+                                  'div',
+                                  { className: 'flex items-center gap-2 shrink-0' },
+                                  fr.price > 0
+                                    ? h(
+                                        'span',
+                                        { className: 'text-xs font-bold text-[#4A6B5D]' },
+                                        formatEuro(fr.price)
+                                      )
+                                    : null,
+                                  h(
+                                    'button',
+                                    {
+                                      type: 'button',
+                                      onClick: function () {
+                                        handleRemoveFreeItem(fr.id);
+                                      },
+                                      className: 'p-1 text-[#A14A45] cursor-pointer'
+                                    },
+                                    h(SvgIcon, { name: 'trash', className: 'w-3.5 h-3.5' })
+                                  )
+                                )
+                              );
+                            })
+                          )
+                        : null
+                    );
+                  })(),
 
                   // Apartado Despensa en Compra
                   renderDespensaCard()
@@ -8978,7 +9601,12 @@
                   h(
                     'div',
                     { className: 'bg-white rounded-3xl p-4 border border-[#E3E6DF] space-y-2.5 shadow-sm' },
-                    h('h3', { className: 'text-sm font-extrabold text-[#24332C]' }, '1. Presupuesto semanal (1 € - 3.000 €)'),
+                    h('h3', { className: 'text-sm font-extrabold text-[#24332C]' }, '1. Presupuesto semanal del menú (1 € - 3.000 €)'),
+                    h(
+                      'p',
+                      { className: 'text-[11px] text-[#5D6E66]' },
+                      'Aplica solo a las recetas del menú semanal. Los artículos añadidos manualmente se suman aparte en Compra.'
+                    ),
                     h(
                       'div',
                       { className: 'flex items-center gap-3' },
@@ -11315,7 +11943,7 @@
                             h(
                               'p',
                               { className: 'text-xs font-extrabold text-[#4A6B5D]' },
-                              'Alimentos detectados (' + selectedCount + '/' + ticketPreviewItems.length + ' seleccionados)'
+                              'Productos detectados (' + selectedCount + '/' + ticketPreviewItems.length + ' seleccionados)'
                             ),
                             blockedCount > 0
                               ? h(
@@ -11564,7 +12192,7 @@
                           },
                           className: 'flex-1 p-2.5 rounded-xl bg-[#F7F6F2] border border-[#DCE1DA] text-xs font-semibold'
                         },
-                        products.map(function (pr) {
+                        getFoodCatalogProducts(products).map(function (pr) {
                           return h('option', { key: pr.id, value: pr.id }, pr.name + ' (' + pr.unit + ')');
                         })
                       ),
