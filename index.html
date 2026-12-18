@@ -4034,6 +4034,30 @@
         var pantry = _pantry[0];
         var setPantry = _pantry[1];
 
+        var _dismissedLeftovers = useState({});
+        var dismissedLeftovers = _dismissedLeftovers[0];
+        var setDismissedLeftovers = _dismissedLeftovers[1];
+
+        var _showDismissedLeftovers = useState(false);
+        var showDismissedLeftovers = _showDismissedLeftovers[0];
+        var setShowDismissedLeftovers = _showDismissedLeftovers[1];
+
+        var _pantryFormOpen = useState(false);
+        var pantryFormOpen = _pantryFormOpen[0];
+        var setPantryFormOpen = _pantryFormOpen[1];
+
+        var _pantrySearch = useState('');
+        var pantrySearch = _pantrySearch[0];
+        var setPantrySearch = _pantrySearch[1];
+
+        var _pantrySelectedProductId = useState('p_pollo');
+        var pantrySelectedProductId = _pantrySelectedProductId[0];
+        var setPantrySelectedProductId = _pantrySelectedProductId[1];
+
+        var _pantryQtyInput = useState('120');
+        var pantryQtyInput = _pantryQtyInput[0];
+        var setPantryQtyInput = _pantryQtyInput[1];
+
         var _checkedItems = useState({});
         var checkedItems = _checkedItems[0];
         var setCheckedItems = _checkedItems[1];
@@ -4529,6 +4553,7 @@
               if (typeof parsed.weekStartDay === 'number') setWeekStartDay(parsed.weekStartDay);
               if (parsed.weeklyPlan && typeof parsed.weeklyPlan === 'object') setWeeklyPlan(parsed.weeklyPlan);
               if (parsed.pantry && typeof parsed.pantry === 'object') setPantry(parsed.pantry);
+              if (parsed.dismissedLeftovers && typeof parsed.dismissedLeftovers === 'object') setDismissedLeftovers(parsed.dismissedLeftovers);
               if (parsed.checkedItems && typeof parsed.checkedItems === 'object') setCheckedItems(parsed.checkedItems);
               if (Array.isArray(parsed.freeItems)) setFreeItems(parsed.freeItems);
               if (typeof parsed.budget === 'number') {
@@ -4696,6 +4721,7 @@
             weekStartDay: overrides && overrides.weekStartDay !== undefined ? overrides.weekStartDay : weekStartDay,
             weeklyPlan: overrides && overrides.weeklyPlan !== undefined ? overrides.weeklyPlan : weeklyPlan,
             pantry: overrides && overrides.pantry !== undefined ? overrides.pantry : pantry,
+            dismissedLeftovers: overrides && overrides.dismissedLeftovers !== undefined ? overrides.dismissedLeftovers : dismissedLeftovers,
             checkedItems: overrides && overrides.checkedItems !== undefined ? overrides.checkedItems : checkedItems,
             freeItems: overrides && overrides.freeItems !== undefined ? overrides.freeItems : freeItems,
             budget: overrides && overrides.budget !== undefined ? overrides.budget : budget,
@@ -5102,9 +5128,21 @@
           return groups;
         }, [shoppingAnalysis.itemsToBuy]);
 
+        var activeLeftovers = useMemo(function () {
+          return (shoppingAnalysis.leftovers || []).filter(function (l) {
+            return !(dismissedLeftovers && dismissedLeftovers[l.product.id]);
+          });
+        }, [shoppingAnalysis.leftovers, dismissedLeftovers]);
+
+        var dismissedLeftoverItems = useMemo(function () {
+          return (shoppingAnalysis.leftovers || []).filter(function (l) {
+            return !!(dismissedLeftovers && dismissedLeftovers[l.product.id]);
+          });
+        }, [shoppingAnalysis.leftovers, dismissedLeftovers]);
+
         var leftoverSuggestions = useMemo(function () {
-          if (shoppingAnalysis.leftovers.length === 0) return [];
-          var leftoverIds = shoppingAnalysis.leftovers.map(function (l) {
+          if (activeLeftovers.length === 0) return [];
+          var leftoverIds = activeLeftovers.map(function (l) {
             return l.product.id;
           });
           var scored = [];
@@ -5126,7 +5164,7 @@
             return b.matches - a.matches;
           });
           return scored.slice(0, 3);
-        }, [shoppingAnalysis.leftovers, compatibleRecipes]);
+        }, [activeLeftovers, compatibleRecipes]);
 
         // =======================================================================
         // PLANIFICADOR SEMANAL (EMPEZANDO DESDE HOY Y CON BORRADO INDIVIDUAL)
@@ -5223,8 +5261,8 @@
 
           var remainingBudget = Math.max(0, budget - shoppingAnalysis.menuCost).toFixed(2);
           var leftoversText =
-            shoppingAnalysis.leftovers.length > 0
-              ? shoppingAnalysis.leftovers
+            activeLeftovers.length > 0
+              ? activeLeftovers
                   .map(function (l) {
                     return l.leftoverQty + ' ' + l.product.unit + ' de ' + l.product.name;
                   })
@@ -5437,7 +5475,9 @@
 
         function handleClearWeek() {
           setWeeklyPlan({});
-          persistAll({ weeklyPlan: {} });
+          setDismissedLeftovers({});
+          setShowDismissedLeftovers(false);
+          persistAll({ weeklyPlan: {}, dismissedLeftovers: {} });
           notify('Semana vaciada.');
         }
 
@@ -5869,7 +5909,9 @@
 
           setWeekStartDay(todayIdx);
           setWeeklyPlan(nextPlan);
-          persistAll({ weekStartDay: todayIdx, weeklyPlan: nextPlan });
+          setDismissedLeftovers({});
+          setShowDismissedLeftovers(false);
+          persistAll({ weekStartDay: todayIdx, weeklyPlan: nextPlan, dismissedLeftovers: {} });
           savePlanToHistory(nextPlan, resolvedRecipeMap, freshDays);
           if (finalMetrics.menuCost <= activeBudget) {
             notify(
@@ -6540,11 +6582,14 @@
               setProducts(finalState.updatedProducts);
               setRecipes(finalState.updatedRecipes);
               setWeeklyPlan(finalState.nextPlan);
+              setDismissedLeftovers({});
+              setShowDismissedLeftovers(false);
               persistAll({
                 weekStartDay: todayIdx,
                 products: finalState.updatedProducts,
                 recipes: finalState.updatedRecipes,
-                weeklyPlan: finalState.nextPlan
+                weeklyPlan: finalState.nextPlan,
+                dismissedLeftovers: {}
               });
               savePlanToHistory(finalState.nextPlan, finalState.tempResolvedMap, freshDays);
 
@@ -6782,8 +6827,8 @@
           setAiStatusText('Consultando a Chef ZoLuKa...');
 
           var leftoversText =
-            shoppingAnalysis.leftovers.length > 0
-              ? shoppingAnalysis.leftovers
+            activeLeftovers.length > 0
+              ? activeLeftovers
                   .map(function (l) {
                     return l.leftoverQty + ' ' + l.product.unit + ' de ' + l.product.name;
                   })
@@ -7689,6 +7734,59 @@
           persistAll({ freeItems: nextFree });
         }
 
+        function handleDismissLeftover(prod) {
+          if (!prod || !prod.id) return;
+          var nextDismissed = Object.assign({}, dismissedLeftovers);
+          nextDismissed[prod.id] = true;
+          setDismissedLeftovers(nextDismissed);
+          persistAll({ dismissedLeftovers: nextDismissed });
+          notify(prod.name + ' quitado de sobrantes (no cambia compra ni presupuesto).');
+        }
+
+        function handleRestoreLeftover(prodId) {
+          if (!prodId) return;
+          var nextDismissed = Object.assign({}, dismissedLeftovers);
+          delete nextDismissed[prodId];
+          setDismissedLeftovers(nextDismissed);
+          persistAll({ dismissedLeftovers: nextDismissed });
+          notify('Sobrante restaurado.');
+        }
+
+        function handleRestoreAllLeftovers() {
+          setDismissedLeftovers({});
+          setShowDismissedLeftovers(false);
+          persistAll({ dismissedLeftovers: {} });
+          notify('Todos los sobrantes restaurados.');
+        }
+
+        function handleSavePantryStock(ev) {
+          if (ev && ev.preventDefault) ev.preventDefault();
+          var prod = productMap[pantrySelectedProductId];
+          if (!prod || isExcludedFromShopping(prod)) return;
+          var rawQty = parseFloat(String(pantryQtyInput || '0').replace(',', '.'));
+          if (isNaN(rawQty) || rawQty <= 0) {
+            notify('Indica una cantidad mayor que 0.');
+            return;
+          }
+          var qty = prod.unit === 'ud' ? Math.max(1, Math.round(rawQty)) : Math.round(rawQty);
+          var nextPantry = Object.assign({}, pantry);
+          nextPantry[prod.id] = qty;
+          setPantry(nextPantry);
+          persistAll({ pantry: nextPantry });
+          setPantryFormOpen(false);
+          setPantrySearch('');
+          notify('Despensa actualizada: ' + qty + ' ' + prod.unit + ' de ' + prod.name + '.');
+        }
+
+        function handleRemovePantryStockItem(prodId) {
+          if (!prodId) return;
+          var nextPantry = Object.assign({}, pantry);
+          delete nextPantry[prodId];
+          setPantry(nextPantry);
+          persistAll({ pantry: nextPantry });
+          notify('Producto eliminado del stock de despensa.');
+        }
+
         function toggleCheckItem(key) {
           var next = Object.assign({}, checkedItems);
           next[key] = !next[key];
@@ -8126,15 +8224,32 @@
           );
         }
 
-        // Bloque reutilizable de Despensa (sobrantes de envases y productos guardados)
+        // Bloque reutilizable de Despensa (sobrantes de envases, descartes y stock manual)
         function renderDespensaCard() {
           var storedPantryIds = Object.keys(pantry).filter(function (k) {
             return pantry[k] > 0 && productMap[k];
           });
 
-          if (shoppingAnalysis.leftovers.length === 0 && storedPantryIds.length === 0) {
+          var hasAnyContent =
+            activeLeftovers.length > 0 ||
+            storedPantryIds.length > 0 ||
+            dismissedLeftoverItems.length > 0 ||
+            pantryFormOpen;
+
+          if (!hasAnyContent) {
             return null;
           }
+
+          var foodCatalog = getFoodCatalogProducts(products).filter(function (p) {
+            return !isExcludedFromShopping(p);
+          });
+          var pNormQ = normalizeText(pantrySearch);
+          var filteredPantryProducts = pNormQ
+            ? foodCatalog.filter(function (p) {
+                return normalizeText(p.name).indexOf(pNormQ) !== -1;
+              })
+            : foodCatalog;
+          var selectedPantryProd = productMap[pantrySelectedProductId] || foodCatalog[0] || null;
 
           return h(
             'div',
@@ -8144,63 +8259,247 @@
             },
             h(
               'div',
-              { className: 'flex items-center justify-between' },
+              { className: 'flex items-center justify-between gap-2' },
               h(
                 'div',
-                { className: 'flex items-center gap-2 text-[#4A6B5D]' },
+                { className: 'flex items-center gap-2 text-[#4A6B5D] min-w-0' },
                 h(SvgIcon, { name: 'recycle', className: 'w-4 h-4' }),
                 h(
                   'h3',
-                  { className: 'text-xs font-extrabold uppercase tracking-wide' },
-                  'Despensa · Sobrantes de envases y aprovechamiento'
+                  { className: 'text-xs font-extrabold uppercase tracking-wide truncate' },
+                  'Despensa · Sobrantes y stock'
                 )
               ),
-              shoppingAnalysis.leftovers.length > 0
-                ? h(
-                    'button',
-                    {
-                      type: 'button',
-                      onClick: function () {
-                        openChefAiFreeChat(
-                          'Crea una receta de aprovechamiento usando exactamente estos sobrantes abiertos de mi despensa: ' +
-                            shoppingAnalysis.leftovers
-                              .map(function (l) {
-                                return l.leftoverQty + ' ' + l.product.unit + ' de ' + l.product.name;
-                              })
-                              .join(', ')
+              h(
+                'div',
+                { className: 'flex items-center gap-1.5 shrink-0' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    onClick: function () {
+                      setPantryFormOpen(function (prev) {
+                        return !prev;
+                      });
+                    },
+                    className:
+                      'px-2.5 py-1 rounded-full bg-white text-[#4A6B5D] border border-[#C6D5C7] text-[11px] font-bold flex items-center gap-1 cursor-pointer'
+                  },
+                  h(SvgIcon, { name: 'plus', className: 'w-3 h-3' }),
+                  h('span', null, pantryFormOpen ? 'Cerrar' : 'Stock')
+                ),
+                activeLeftovers.length > 0
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        onClick: function () {
+                          openChefAiFreeChat(
+                            'Crea una receta de aprovechamiento usando exactamente estos sobrantes abiertos de mi despensa: ' +
+                              activeLeftovers
+                                .map(function (l) {
+                                  return l.leftoverQty + ' ' + l.product.unit + ' de ' + l.product.name;
+                                })
+                                .join(', ')
+                          );
+                        },
+                        className:
+                          'px-2.5 py-1 rounded-full bg-[#4A6B5D] text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0'
+                      },
+                      h(SvgIcon, { name: 'sparkles', className: 'w-3 h-3' }),
+                      h('span', null, 'Idea IA')
+                    )
+                  : null
+              )
+            ),
+
+            pantryFormOpen
+              ? h(
+                  'form',
+                  {
+                    onSubmit: handleSavePantryStock,
+                    className: 'p-3 rounded-2xl bg-white border border-[#C6D5C7] space-y-2'
+                  },
+                  h(
+                    'p',
+                    { className: 'text-[11px] font-bold text-[#4A6B5D]' },
+                    'Añadir o ajustar lo que ya tienes en casa (se descuenta al calcular la compra):'
+                  ),
+                  h('input', {
+                    type: 'text',
+                    value: pantrySearch,
+                    onChange: function (ev) {
+                      var q = ev.target.value;
+                      setPantrySearch(q);
+                      var nq = normalizeText(q);
+                      if (nq) {
+                        var hit = foodCatalog.find(function (p) {
+                          return normalizeText(p.name).indexOf(nq) !== -1;
+                        });
+                        if (hit) setPantrySelectedProductId(hit.id);
+                      }
+                    },
+                    placeholder: 'Filtrar ingrediente (ej. pollo, arroz, huevos)...',
+                    className:
+                      'w-full px-3 py-1.5 rounded-xl bg-[#F7F6F2] border border-[#DCE1DA] text-xs'
+                  }),
+                  h(
+                    'div',
+                    { className: 'flex gap-2' },
+                    h(
+                      'select',
+                      {
+                        value: pantrySelectedProductId,
+                        onChange: function (ev) {
+                          var nextId = ev.target.value;
+                          setPantrySelectedProductId(nextId);
+                          var pSel = productMap[nextId];
+                          if (pSel) {
+                            setPantryQtyInput(pSel.unit === 'ud' ? '2' : '150');
+                          }
+                        },
+                        className:
+                          'flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-[#F7F6F2] border border-[#DCE1DA] text-xs font-semibold'
+                      },
+                      filteredPantryProducts.map(function (p) {
+                        return h(
+                          'option',
+                          { key: p.id, value: p.id },
+                          p.icon + ' ' + p.name + ' (' + p.unit + ')'
                         );
+                      })
+                    ),
+                    h('input', {
+                      type: 'number',
+                      min: '1',
+                      step: selectedPantryProd && selectedPantryProd.unit === 'ud' ? '1' : '10',
+                      value: pantryQtyInput,
+                      onChange: function (ev) {
+                        setPantryQtyInput(ev.target.value);
                       },
                       className:
-                        'px-2.5 py-1 rounded-full bg-[#4A6B5D] text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0'
-                    },
-                    h(SvgIcon, { name: 'sparkles', className: 'w-3 h-3' }),
-                    h('span', null, 'Idea IA')
+                        'w-20 px-2.5 py-2 rounded-xl bg-[#F7F6F2] border border-[#DCE1DA] text-xs font-extrabold text-center'
+                    }),
+                    h(
+                      'button',
+                      {
+                        type: 'submit',
+                        className:
+                          'px-3 py-2 rounded-xl bg-[#4A6B5D] text-white text-xs font-extrabold shrink-0 cursor-pointer'
+                      },
+                      'Guardar'
+                    )
                   )
-                : null
-            ),
-            shoppingAnalysis.leftovers.length > 0
+                )
+              : null,
+
+            activeLeftovers.length > 0
               ? h(
                   'div',
                   { className: 'flex flex-wrap gap-1.5' },
-                  shoppingAnalysis.leftovers.map(function (l) {
+                  activeLeftovers.map(function (l) {
                     return h(
                       'span',
                       {
                         key: l.product.id,
                         className:
-                          'px-2.5 py-1 rounded-xl bg-white text-[#24332C] text-[11px] font-semibold border border-[#D4DFD5]'
+                          'inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-xl bg-white text-[#24332C] text-[11px] font-semibold border border-[#D4DFD5]'
                       },
-                      l.product.icon +
-                        ' Sobran ' +
-                        l.leftoverQty +
-                        ' ' +
-                        l.product.unit +
-                        ' de ' +
-                        l.product.name
+                      h(
+                        'span',
+                        null,
+                        l.product.icon +
+                          ' Sobran ' +
+                          l.leftoverQty +
+                          ' ' +
+                          l.product.unit +
+                          ' de ' +
+                          l.product.name
+                      ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          title: 'Descartar sobrante de esta semana',
+                          onClick: function () {
+                            handleDismissLeftover(l.product);
+                          },
+                          className:
+                            'w-6 h-6 rounded-lg text-[#7B8B83] hover:bg-[#F9ECEA] hover:text-[#A14A45] flex items-center justify-center cursor-pointer'
+                        },
+                        h(SvgIcon, { name: 'x', className: 'w-3.5 h-3.5' })
+                      )
                     );
                   })
                 )
               : null,
+
+            dismissedLeftoverItems.length > 0
+              ? h(
+                  'div',
+                  { className: 'space-y-1.5' },
+                  h(
+                    'div',
+                    { className: 'flex items-center justify-between text-[11px] text-[#5D6E66]' },
+                    h(
+                      'span',
+                      null,
+                      dismissedLeftoverItems.length +
+                        (dismissedLeftoverItems.length === 1
+                          ? ' sobrante descartado esta semana'
+                          : ' sobrantes descartados esta semana')
+                    ),
+                    h(
+                      'div',
+                      { className: 'flex items-center gap-2' },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          onClick: function () {
+                            setShowDismissedLeftovers(function (prev) {
+                              return !prev;
+                            });
+                          },
+                          className: 'font-bold text-[#4A6B5D] cursor-pointer'
+                        },
+                        showDismissedLeftovers ? 'Ocultar' : 'Mostrar'
+                      ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          onClick: handleRestoreAllLeftovers,
+                          className: 'font-bold text-[#4A6B5D] cursor-pointer'
+                        },
+                        'Restaurar'
+                      )
+                    )
+                  ),
+                  showDismissedLeftovers
+                    ? h(
+                        'div',
+                        { className: 'flex flex-wrap gap-1.5' },
+                        dismissedLeftoverItems.map(function (l) {
+                          return h(
+                            'button',
+                            {
+                              key: l.product.id,
+                              type: 'button',
+                              onClick: function () {
+                                handleRestoreLeftover(l.product.id);
+                              },
+                              className:
+                                'px-2.5 py-1 rounded-xl bg-white/80 text-[#5D6E66] text-[11px] font-semibold border border-dashed border-[#B7C7B9] cursor-pointer'
+                            },
+                            '↺ ' + l.product.name + ' (' + l.leftoverQty + ' ' + l.product.unit + ')'
+                          );
+                        })
+                      )
+                    : null
+                )
+              : null,
+
             storedPantryIds.length > 0
               ? h(
                   'div',
@@ -8233,14 +8532,28 @@
                         {
                           key: k,
                           className:
-                            'px-2.5 py-1 rounded-xl bg-white text-[11px] font-semibold text-[#24332C] border border-[#D4DFD5]'
+                            'inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-xl bg-white text-[11px] font-semibold text-[#24332C] border border-[#D4DFD5]'
                         },
-                        pr.icon + ' ' + pr.name + ' (' + pantry[k] + ' ' + pr.unit + ')'
+                        h('span', null, pr.icon + ' ' + pr.name + ' (' + pantry[k] + ' ' + pr.unit + ')'),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            title: 'Quitar este producto de la despensa',
+                            onClick: function () {
+                              handleRemovePantryStockItem(k);
+                            },
+                            className:
+                              'w-6 h-6 rounded-lg text-[#7B8B83] hover:bg-[#F9ECEA] hover:text-[#A14A45] flex items-center justify-center cursor-pointer'
+                          },
+                          h(SvgIcon, { name: 'x', className: 'w-3.5 h-3.5' })
+                        )
                       );
                     })
                   )
                 )
               : null,
+
             leftoverSuggestions.length > 0
               ? h(
                   'div',
@@ -8291,7 +8604,6 @@
               : null
           );
         }
-
         // =======================================================================
         // RENDERIZADO DE LA INTERFAZ
         // =======================================================================
@@ -9043,7 +9355,9 @@
                                                     item.product.unit +
                                                     ')'
                                                 : item.leftoverQty > 0
-                                                  ? ' · Sobran ' + item.leftoverQty + ' ' + item.product.unit
+                                                  ? dismissedLeftovers && dismissedLeftovers[item.product.id]
+                                                    ? ' · Sobrante descartado'
+                                                    : ' · Sobran ' + item.leftoverQty + ' ' + item.product.unit
                                                   : '')
                                           )
                                         : h(
