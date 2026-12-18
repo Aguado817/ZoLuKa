@@ -8404,12 +8404,12 @@
                       })
                     ),
                     h('input', {
-                      type: 'number',
-                      min: '1',
-                      step: selectedPantryProd && selectedPantryProd.unit === 'ud' ? '1' : '10',
-                      value: pantryQtyInput,
+                      type: 'text',
+                      inputMode: 'numeric',
+                      pattern: '[0-9]*',
                       onChange: function (ev) {
-                        setPantryQtyInput(ev.target.value);
+                        var digits = String(ev.target.value || '').replace(/\D+/g, '').slice(0, 6);
+                        setPantryQtyInput(digits);
                       },
                       className:
                         'w-20 px-2.5 py-2 rounded-xl bg-[#F7F6F2] border border-[#DCE1DA] text-xs font-extrabold text-center'
