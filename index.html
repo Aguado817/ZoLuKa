@@ -2621,7 +2621,7 @@
       var KID_1_3_SERVING_FACTOR = 0.6;
       var KID_4_8_SERVING_FACTOR = 0.8;
       var KID_9_12_SERVING_FACTOR = 1.0;
-      var PACK_TOLERANCE_RATIO = 0.125;
+      var PACK_TOLERANCE_RATIO = 0.15;
       var UNIT_PACK_TOLERANCE = 1;
       var TICKET_MAX_INCREASE_RATIO = 0.60;
       var TICKET_MAX_DECREASE_RATIO = 0.50;
@@ -4038,6 +4038,10 @@
         var dismissedLeftovers = _dismissedLeftovers[0];
         var setDismissedLeftovers = _dismissedLeftovers[1];
 
+        var _packOverrides = useState({});
+        var packOverrides = _packOverrides[0];
+        var setPackOverrides = _packOverrides[1];
+
         var _showDismissedLeftovers = useState(false);
         var showDismissedLeftovers = _showDismissedLeftovers[0];
         var setShowDismissedLeftovers = _showDismissedLeftovers[1];
@@ -4554,6 +4558,7 @@
               if (parsed.weeklyPlan && typeof parsed.weeklyPlan === 'object') setWeeklyPlan(parsed.weeklyPlan);
               if (parsed.pantry && typeof parsed.pantry === 'object') setPantry(parsed.pantry);
               if (parsed.dismissedLeftovers && typeof parsed.dismissedLeftovers === 'object') setDismissedLeftovers(parsed.dismissedLeftovers);
+              if (parsed.packOverrides && typeof parsed.packOverrides === 'object') setPackOverrides(parsed.packOverrides);
               if (parsed.checkedItems && typeof parsed.checkedItems === 'object') setCheckedItems(parsed.checkedItems);
               if (Array.isArray(parsed.freeItems)) setFreeItems(parsed.freeItems);
               if (typeof parsed.budget === 'number') {
@@ -4722,6 +4727,7 @@
             weeklyPlan: overrides && overrides.weeklyPlan !== undefined ? overrides.weeklyPlan : weeklyPlan,
             pantry: overrides && overrides.pantry !== undefined ? overrides.pantry : pantry,
             dismissedLeftovers: overrides && overrides.dismissedLeftovers !== undefined ? overrides.dismissedLeftovers : dismissedLeftovers,
+            packOverrides: overrides && overrides.packOverrides !== undefined ? overrides.packOverrides : packOverrides,
             checkedItems: overrides && overrides.checkedItems !== undefined ? overrides.checkedItems : checkedItems,
             freeItems: overrides && overrides.freeItems !== undefined ? overrides.freeItems : freeItems,
             budget: overrides && overrides.budget !== undefined ? overrides.budget : budget,
@@ -5009,13 +5015,14 @@
         // =======================================================================
         // CÁLCULO DE LISTA DE COMPRA (ENVASADOS VS. GRANEL) Y DESPENSA
         // =======================================================================
-        function calculatePlanBudgetMetrics(planObj, recipeLookup, prodLookup, pantryObj, freeItemsArr, daysArr) {
+        function calculatePlanBudgetMetrics(planObj, recipeLookup, prodLookup, pantryObj, freeItemsArr, daysArr, packOverridesObj) {
           var neededTotals = {};
           var assignedCount = 0;
           var safePlan = planObj || {};
           var safePantry = pantryObj || {};
           var safeFree = Array.isArray(freeItemsArr) ? freeItemsArr : [];
           var safeDays = Array.isArray(daysArr) ? daysArr : [];
+          var safeOverrides = packOverridesObj && typeof packOverridesObj === 'object' ? packOverridesObj : {};
 
           for (var d = 0; d < safeDays.length; d++) {
             var dayName = safeDays[d];
@@ -5056,10 +5063,14 @@
 
             if (isPackaged) {
               var packCalc = calculatePacksWithTolerance(netNeeded, inPantry, prod);
-              var packsToBuy = packCalc.packsToBuy;
-              var adjustedShortfall = packCalc.adjustedShortfall;
+              var basePacks = packCalc.packsToBuy;
+              var rawOverride = Number(safeOverrides[pid] || 0);
+              var packsToBuy = Math.max(0, basePacks + (isFinite(rawOverride) ? Math.round(rawOverride) : 0));
+              var effectiveOverride = packsToBuy - basePacks;
               var totalProvided = inPantry + packsToBuy * prod.amount;
               var leftoverQty = Math.max(0, totalProvided - totalNeeded);
+              var shortfallQty = Math.max(0, Math.round(totalNeeded - totalProvided));
+              var adjustedShortfall = effectiveOverride !== 0 ? shortfallQty : packCalc.adjustedShortfall;
               var itemCost = packsToBuy * prod.price;
               menuCost += itemCost;
 
@@ -5069,7 +5080,9 @@
                 totalNeeded: totalNeeded,
                 inPantry: inPantry,
                 netNeeded: netNeeded,
+                basePacks: basePacks,
                 packsToBuy: packsToBuy,
+                packOverride: effectiveOverride,
                 adjustedShortfall: adjustedShortfall,
                 leftoverQty: leftoverQty,
                 cost: itemCost
@@ -5114,8 +5127,8 @@
         }
 
         var shoppingAnalysis = useMemo(function () {
-          return calculatePlanBudgetMetrics(weeklyPlan, resolvedRecipeMap, productMap, pantry, freeItems, daysOfWeek);
-        }, [daysOfWeek, weeklyPlan, resolvedRecipeMap, productMap, pantry, freeItems]);
+          return calculatePlanBudgetMetrics(weeklyPlan, resolvedRecipeMap, productMap, pantry, freeItems, daysOfWeek, packOverrides);
+        }, [daysOfWeek, weeklyPlan, resolvedRecipeMap, productMap, pantry, freeItems, packOverrides]);
 
         var groupedShoppingItems = useMemo(function () {
           var groups = {};
@@ -5477,7 +5490,8 @@
           setWeeklyPlan({});
           setDismissedLeftovers({});
           setShowDismissedLeftovers(false);
-          persistAll({ weeklyPlan: {}, dismissedLeftovers: {} });
+          setPackOverrides({});
+          persistAll({ weeklyPlan: {}, dismissedLeftovers: {}, packOverrides: {} });
           notify('Semana vaciada.');
         }
 
@@ -5911,7 +5925,8 @@
           setWeeklyPlan(nextPlan);
           setDismissedLeftovers({});
           setShowDismissedLeftovers(false);
-          persistAll({ weekStartDay: todayIdx, weeklyPlan: nextPlan, dismissedLeftovers: {} });
+          setPackOverrides({});
+          persistAll({ weekStartDay: todayIdx, weeklyPlan: nextPlan, dismissedLeftovers: {}, packOverrides: {} });
           savePlanToHistory(nextPlan, resolvedRecipeMap, freshDays);
           if (finalMetrics.menuCost <= activeBudget) {
             notify(
@@ -6584,12 +6599,14 @@
               setWeeklyPlan(finalState.nextPlan);
               setDismissedLeftovers({});
               setShowDismissedLeftovers(false);
+              setPackOverrides({});
               persistAll({
                 weekStartDay: todayIdx,
                 products: finalState.updatedProducts,
                 recipes: finalState.updatedRecipes,
                 weeklyPlan: finalState.nextPlan,
-                dismissedLeftovers: {}
+                dismissedLeftovers: {},
+                packOverrides: {}
               });
               savePlanToHistory(finalState.nextPlan, finalState.tempResolvedMap, freshDays);
 
@@ -7629,7 +7646,11 @@
         function formatShoppingItemTitle(item) {
           if (item.packaged) {
             if (item.packsToBuy <= 0) {
-              return item.product.icon + ' En despensa: ' + item.product.name;
+              return (
+                item.product.icon +
+                (item.packOverride < 0 ? ' Omitido: ' : ' En despensa: ') +
+                item.product.name
+              );
             }
             var pkgLabel = item.packsToBuy === 1 ? '1 envase' : item.packsToBuy + ' envases';
             return item.product.icon + ' ' + pkgLabel + ' de ' + item.product.name;
@@ -7819,6 +7840,24 @@
           setPantry(nextPantry);
           persistAll({ pantry: nextPantry });
           notify('Producto eliminado del stock de despensa.');
+        }
+
+        function handleAdjustPackCount(item, delta) {
+          if (!item || !item.product || !item.packaged) return;
+          var pid = item.product.id;
+          var basePacks = Number(item.basePacks || 0);
+          var currentPacks = Number(item.packsToBuy || 0);
+          var nextPacks = Math.max(0, currentPacks + delta);
+          var nextDelta = nextPacks - basePacks;
+
+          var nextOverrides = Object.assign({}, packOverrides);
+          if (nextDelta === 0) {
+            delete nextOverrides[pid];
+          } else {
+            nextOverrides[pid] = nextDelta;
+          }
+          setPackOverrides(nextOverrides);
+          persistAll({ packOverrides: nextOverrides });
         }
 
         function toggleCheckItem(key) {
@@ -8407,6 +8446,7 @@
                       type: 'text',
                       inputMode: 'numeric',
                       pattern: '[0-9]*',
+                      value: pantryQtyInput,
                       onChange: function (ev) {
                         var digits = String(ev.target.value || '').replace(/\D+/g, '').slice(0, 6);
                         setPantryQtyInput(digits);
@@ -9390,14 +9430,14 @@
                                               item.product.format +
                                               (item.adjustedShortfall > 0
                                                 ? item.packsToBuy > 0
-                                                  ? ' · Ajustado a ' +
+                                                  ? (item.packOverride < 0 ? ' · Ajustado manual a ' : ' · Ajustado a ') +
                                                     (item.packsToBuy === 1 ? '1 envase' : item.packsToBuy + ' envases') +
                                                     ' (-' +
                                                     item.adjustedShortfall +
                                                     ' ' +
                                                     item.product.unit +
                                                     ')'
-                                                  : ' · Cubierto con despensa (-' +
+                                                  : (item.packOverride < 0 ? ' · Omitido manualmente (-' : ' · Cubierto con despensa (-') +
                                                     item.adjustedShortfall +
                                                     ' ' +
                                                     item.product.unit +
@@ -9417,9 +9457,52 @@
                                     )
                                   ),
                                   h(
-                                    'span',
-                                    { className: 'text-xs font-extrabold text-[#4A6B5D] shrink-0' },
-                                    item.cost > 0 ? formatEuro(item.cost) : '0,00 €'
+                                    'div',
+                                    { className: 'flex items-center gap-1.5 shrink-0' },
+                                    item.packaged
+                                      ? h(
+                                          'div',
+                                          {
+                                            onClick: function (ev) {
+                                              ev.stopPropagation();
+                                            },
+                                            className: 'flex items-center gap-1'
+                                          },
+                                          item.packsToBuy > 0
+                                            ? h(
+                                                'button',
+                                                {
+                                                  type: 'button',
+                                                  title: 'Quitar 1 envase',
+                                                  onClick: function () {
+                                                    handleAdjustPackCount(item, -1);
+                                                  },
+                                                  className:
+                                                    'w-6 h-6 rounded-lg bg-white border border-[#C6D5C7] text-[#4A6B5D] hover:bg-[#F9ECEA] hover:text-[#A14A45] text-xs font-extrabold flex items-center justify-center cursor-pointer'
+                                                },
+                                                '−'
+                                              )
+                                            : null,
+                                          h(
+                                            'button',
+                                            {
+                                              type: 'button',
+                                              title: 'Añadir 1 envase',
+                                              onClick: function () {
+                                                handleAdjustPackCount(item, 1);
+                                              },
+                                              className:
+                                                'w-6 h-6 rounded-lg bg-white border border-[#C6D5C7] text-[#4A6B5D] hover:bg-[#ECF2EC] text-xs font-extrabold flex items-center justify-center cursor-pointer'
+                                            },
+                                            '+'
+                                          )
+                                        )
+                                      : null,
+                                    h(
+                                      'span',
+                                      { className: 'text-xs font-extrabold text-[#4A6B5D] min-w-[48px] text-right' },
+                                      item.cost > 0 ? formatEuro(item.cost) : '0,00 €'
+                                    )
                                   )
                                 );
                               })
