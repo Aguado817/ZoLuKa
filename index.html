@@ -2579,6 +2579,49 @@
       var KID_1_3_SERVING_FACTOR = 0.6;
       var KID_4_8_SERVING_FACTOR = 0.8;
       var KID_9_12_SERVING_FACTOR = 1.0;
+      var PACK_TOLERANCE_RATIO = 0.125;
+      var UNIT_PACK_TOLERANCE = 1;
+
+      function calculatePacksWithTolerance(netNeeded, inPantry, prod) {
+        var amount = Number(prod && prod.amount) || 0;
+        if (netNeeded <= 0 || amount <= 0) {
+          return { packsToBuy: 0, adjustedShortfall: 0 };
+        }
+        var floorPacks = Math.floor(netNeeded / amount);
+        var remainder = netNeeded - floorPacks * amount;
+        if (remainder <= 1e-9) {
+          return { packsToBuy: floorPacks, adjustedShortfall: 0 };
+        }
+        var isUnit = prod && prod.unit === 'ud';
+        var totalIfFloor = inPantry + floorPacks * amount;
+        var canRoundDown = false;
+
+        if (totalIfFloor > 0) {
+          if (isUnit) {
+            if (amount >= 4 && totalIfFloor >= 4 && remainder <= UNIT_PACK_TOLERANCE + 1e-9) {
+              canRoundDown = true;
+            }
+          } else {
+            var packTol = amount * PACK_TOLERANCE_RATIO;
+            if (remainder <= packTol + 1e-9) {
+              if (floorPacks >= 1 || remainder <= totalIfFloor * PACK_TOLERANCE_RATIO + 1e-9) {
+                canRoundDown = true;
+              }
+            }
+          }
+        }
+
+        if (canRoundDown) {
+          return {
+            packsToBuy: floorPacks,
+            adjustedShortfall: Math.round(remainder)
+          };
+        }
+        return {
+          packsToBuy: floorPacks + 1,
+          adjustedShortfall: 0
+        };
+      }
 
       function formatDinersLabel(adultsCount, kids1to3Count, kids4to8Count, kids9to12Count) {
         var parts = [adultsCount + (adultsCount === 1 ? ' adulto' : ' adultos')];
@@ -4091,7 +4134,9 @@
             var isPackaged = prod.packaged !== false;
 
             if (isPackaged) {
-              var packsToBuy = netNeeded > 0 ? Math.ceil(netNeeded / prod.amount) : 0;
+              var packCalc = calculatePacksWithTolerance(netNeeded, inPantry, prod);
+              var packsToBuy = packCalc.packsToBuy;
+              var adjustedShortfall = packCalc.adjustedShortfall;
               var totalProvided = inPantry + packsToBuy * prod.amount;
               var leftoverQty = Math.max(0, totalProvided - totalNeeded);
               var itemCost = packsToBuy * prod.price;
@@ -4104,6 +4149,7 @@
                 inPantry: inPantry,
                 netNeeded: netNeeded,
                 packsToBuy: packsToBuy,
+                adjustedShortfall: adjustedShortfall,
                 leftoverQty: leftoverQty,
                 cost: itemCost
               });
@@ -7696,9 +7742,23 @@
                                               item.product.unit +
                                               ' · Envase ' +
                                               item.product.format +
-                                              (item.leftoverQty > 0
-                                                ? ' · Sobran ' + item.leftoverQty + ' ' + item.product.unit
-                                                : '')
+                                              (item.adjustedShortfall > 0
+                                                ? item.packsToBuy > 0
+                                                  ? ' · Ajustado a ' +
+                                                    (item.packsToBuy === 1 ? '1 envase' : item.packsToBuy + ' envases') +
+                                                    ' (-' +
+                                                    item.adjustedShortfall +
+                                                    ' ' +
+                                                    item.product.unit +
+                                                    ')'
+                                                  : ' · Cubierto con despensa (-' +
+                                                    item.adjustedShortfall +
+                                                    ' ' +
+                                                    item.product.unit +
+                                                    ')'
+                                                : item.leftoverQty > 0
+                                                  ? ' · Sobran ' + item.leftoverQty + ' ' + item.product.unit
+                                                  : '')
                                           )
                                         : h(
                                             'p',
