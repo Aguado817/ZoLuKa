@@ -7743,6 +7743,40 @@
           notify(prod.name + ' quitado de sobrantes (no cambia compra ni presupuesto).');
         }
 
+        function handleMoveLeftoverToPantry(leftoverItem) {
+          if (!leftoverItem || !leftoverItem.product || !leftoverItem.product.id) return;
+          var prod = leftoverItem.product;
+          if (isExcludedFromShopping(prod)) return;
+          var addQty = Number(leftoverItem.leftoverQty || 0);
+          if (!isFinite(addQty) || addQty <= 0) return;
+          var qtyToAdd = prod.unit === 'ud' ? Math.max(1, Math.round(addQty)) : Math.round(addQty);
+          var prevQty = Number(pantry[prod.id] || 0);
+          var nextQty = prevQty + qtyToAdd;
+
+          var nextPantry = Object.assign({}, pantry);
+          nextPantry[prod.id] = nextQty;
+
+          var nextDismissed = Object.assign({}, dismissedLeftovers);
+          delete nextDismissed[prod.id];
+
+          setPantry(nextPantry);
+          setDismissedLeftovers(nextDismissed);
+          persistAll({ pantry: nextPantry, dismissedLeftovers: nextDismissed });
+          notify(
+            'Añadido a stock: +' +
+              qtyToAdd +
+              ' ' +
+              prod.unit +
+              ' de ' +
+              prod.name +
+              ' (total ' +
+              nextQty +
+              ' ' +
+              prod.unit +
+              ').'
+          );
+        }
+
         function handleRestoreLeftover(prodId) {
           if (!prodId) return;
           var nextDismissed = Object.assign({}, dismissedLeftovers);
@@ -8417,6 +8451,20 @@
                           l.product.name
                       ),
                       h(
+                          'button',
+                          {
+                            type: 'button',
+                            title: 'Pasar este sobrante al stock de despensa',
+                            onClick: function () {
+                              handleMoveLeftoverToPantry(l);
+                            },
+                            className:
+                              'px-1.5 h-6 rounded-lg bg-[#ECF2EC] text-[#4A6B5D] hover:bg-[#4A6B5D] hover:text-white text-[10px] font-extrabold flex items-center gap-0.5 cursor-pointer transition'
+                          },
+                          h(SvgIcon, { name: 'plus', className: 'w-3 h-3' }),
+                          h('span', null, 'Stock')
+                        ),
+                        h(
                         'button',
                         {
                           type: 'button',
