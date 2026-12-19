@@ -3863,6 +3863,138 @@
         return attemptWebRequest(0, 0);
       }
 
+      var MONTH_NAMES_ES = [
+        'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+        'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+      ];
+      var MONTH_SHORT_ES = [
+        'ene', 'feb', 'mar', 'abr', 'may', 'jun',
+        'jul', 'ago', 'sep', 'oct', 'nov', 'dic'
+      ];
+
+      function getTodayIsoDate() {
+        var now = new Date();
+        var y = now.getFullYear();
+        var m = String(now.getMonth() + 1);
+        var d = String(now.getDate());
+        return y + '-' + (m.length < 2 ? '0' + m : m) + '-' + (d.length < 2 ? '0' + d : d);
+      }
+
+      function normalizeIsoTicketDate(rawDate) {
+        var str = String(rawDate || '').trim();
+        var mIso = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (mIso) {
+          var y1 = parseInt(mIso[1], 10);
+          var mo1 = parseInt(mIso[2], 10);
+          var d1 = parseInt(mIso[3], 10);
+          if (y1 >= 2020 && y1 <= 2035 && mo1 >= 1 && mo1 <= 12 && d1 >= 1 && d1 <= 31) {
+            return mIso[1] + '-' + mIso[2] + '-' + mIso[3];
+          }
+        }
+        var mEs = str.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/);
+        if (mEs) {
+          var d2 = parseInt(mEs[1], 10);
+          var mo2 = parseInt(mEs[2], 10);
+          var y2 = parseInt(mEs[3], 10);
+          if (y2 < 100) y2 += 2000;
+          if (y2 >= 2020 && y2 <= 2035 && mo2 >= 1 && mo2 <= 12 && d2 >= 1 && d2 <= 31) {
+            return (
+              y2 +
+              '-' +
+              (mo2 < 10 ? '0' + mo2 : String(mo2)) +
+              '-' +
+              (d2 < 10 ? '0' + d2 : String(d2))
+            );
+          }
+        }
+        return '';
+      }
+
+      function getMonthKeyFromDate(dateStr) {
+        var norm = normalizeIsoTicketDate(dateStr);
+        return norm ? norm.slice(0, 7) : getTodayIsoDate().slice(0, 7);
+      }
+
+      function shiftMonthKey(monthKey, delta) {
+        var parts = String(monthKey || getTodayIsoDate().slice(0, 7)).split('-');
+        var y = parseInt(parts[0], 10) || new Date().getFullYear();
+        var m = (parseInt(parts[1], 10) || (new Date().getMonth() + 1)) - 1;
+        var d = new Date(y, m + delta, 1);
+        var ny = d.getFullYear();
+        var nm = d.getMonth() + 1;
+        return ny + '-' + (nm < 10 ? '0' + nm : String(nm));
+      }
+
+      function formatMonthLabel(monthKey) {
+        var parts = String(monthKey || '').split('-');
+        var y = parseInt(parts[0], 10);
+        var m = parseInt(parts[1], 10);
+        if (!y || !m || m < 1 || m > 12) return monthKey || '';
+        return MONTH_NAMES_ES[m - 1] + ' ' + y;
+      }
+
+      function formatShortTicketDate(dateStr) {
+        var norm = normalizeIsoTicketDate(dateStr);
+        if (!norm) return '';
+        var parts = norm.split('-');
+        var m = parseInt(parts[1], 10);
+        var d = parseInt(parts[2], 10);
+        if (!m || !d || m < 1 || m > 12) return norm;
+        return d + ' ' + MONTH_SHORT_ES[m - 1];
+      }
+
+      function extractTicketMetaLocal(rawText) {
+        var text = String(rawText || '');
+        var lines = text.split(/\r?\n/);
+        var ticketTotal = null;
+        var ticketDate = '';
+        var storeName = '';
+
+        var knownStores = [
+          'Mercadona', 'Carrefour', 'Lidl', 'Aldi', 'Alcampo', 'Eroski',
+          'Consum', 'Dia', 'Ahorramas', 'Hipercor', 'Supercor', 'Bonpreu',
+          'Caprabo', 'Gadis', 'Froiz', 'BM', 'Coviran', 'Spar'
+        ];
+        var normFull = normalizeText(text);
+        for (var st = 0; st < knownStores.length; st++) {
+          var stNorm = normalizeText(knownStores[st]);
+          if (new RegExp('\\b' + stNorm + '\\b').test(normFull)) {
+            storeName = knownStores[st];
+            break;
+          }
+        }
+
+        for (var i = 0; i < lines.length; i++) {
+          var line = lines[i].trim();
+          if (!line) continue;
+          if (!ticketDate) {
+            var dFound = normalizeIsoTicketDate(line);
+            if (dFound) ticketDate = dFound;
+          }
+          var normLine = normalizeText(line);
+          if (
+            (normLine.indexOf('total') !== -1 || normLine.indexOf('importe') !== -1 || normLine.indexOf('a pagar') !== -1) &&
+            normLine.indexOf('subtotal') === -1 &&
+            normLine.indexOf('base') === -1 &&
+            normLine.indexOf('iva') === -1
+          ) {
+            var mTot = line.match(/(\d{1,4}[.,]\d{2})\s*€?\s*$/);
+            if (mTot) {
+              var val = parseFloat(mTot[1].replace(',', '.'));
+              if (!isNaN(val) && val > 0 && val < 5000) {
+                ticketTotal = Math.round(val * 100) / 100;
+              }
+            }
+          }
+        }
+
+        return {
+          ticketTotal: ticketTotal,
+          ticketDate: ticketDate,
+          storeName: storeName
+        };
+      }
+
       function parseTicketLinesLocal(rawText) {
         var lines = String(rawText || '').split(/\r?\n/);
         var parsed = [];
@@ -4339,6 +4471,24 @@
         var ticketSyncing = _ticketSyncing[0];
         var setTicketSyncing = _ticketSyncing[1];
 
+        var _ticketHistory = useState([]);
+        var ticketHistory = _ticketHistory[0];
+        var setTicketHistory = _ticketHistory[1];
+
+        var _selectedSpendMonth = useState(function () {
+          return getTodayIsoDate().slice(0, 7);
+        });
+        var selectedSpendMonth = _selectedSpendMonth[0];
+        var setSelectedSpendMonth = _selectedSpendMonth[1];
+
+        var _monthlyTicketsOpen = useState(false);
+        var monthlyTicketsOpen = _monthlyTicketsOpen[0];
+        var setMonthlyTicketsOpen = _monthlyTicketsOpen[1];
+
+        var _pendingDuplicateTicket = useState(null);
+        var pendingDuplicateTicket = _pendingDuplicateTicket[0];
+        var setPendingDuplicateTicket = _pendingDuplicateTicket[1];
+
         // Catálogo compartido (Cloudflare Worker + KV)
         var _savedWorkerUrl = useState(function () {
           try {
@@ -4561,6 +4711,7 @@
               if (parsed.packOverrides && typeof parsed.packOverrides === 'object') setPackOverrides(parsed.packOverrides);
               if (parsed.checkedItems && typeof parsed.checkedItems === 'object') setCheckedItems(parsed.checkedItems);
               if (Array.isArray(parsed.freeItems)) setFreeItems(parsed.freeItems);
+              if (Array.isArray(parsed.ticketHistory)) setTicketHistory(parsed.ticketHistory);
               if (typeof parsed.budget === 'number') {
                 setBudget(parsed.budget);
                 setBudgetInput(String(parsed.budget));
@@ -4730,6 +4881,7 @@
             packOverrides: overrides && overrides.packOverrides !== undefined ? overrides.packOverrides : packOverrides,
             checkedItems: overrides && overrides.checkedItems !== undefined ? overrides.checkedItems : checkedItems,
             freeItems: overrides && overrides.freeItems !== undefined ? overrides.freeItems : freeItems,
+            ticketHistory: overrides && overrides.ticketHistory !== undefined ? overrides.ticketHistory : ticketHistory,
             budget: overrides && overrides.budget !== undefined ? overrides.budget : budget,
             adults: overrides && overrides.adults !== undefined ? overrides.adults : adults,
             kids1to3: overrides && overrides.kids1to3 !== undefined ? overrides.kids1to3 : kids1to3,
@@ -7262,13 +7414,102 @@
         }
 
         function buildNormalizedPreviewItems(rawItems) {
-          var normalized = [];
+          var groupedList = [];
+          var groupIndexByKey = {};
           var list = Array.isArray(rawItems) ? rawItems : [];
+
           for (var i = 0; i < list.length; i++) {
             var normIt = normalizeTicketItem(list[i], products);
-            if (normIt) normalized.push(normIt);
+            if (!normIt) continue;
+
+            var dedupKey =
+              normIt.id ||
+              (normalizeText(normIt.name) + '|' + normIt.unit + '|' + normIt.amount);
+            var existingIdx = groupIndexByKey[dedupKey];
+
+            if (existingIdx === undefined) {
+              var initWeight = Number(normIt.quantityBought) > 0 ? Number(normIt.quantityBought) : 1;
+              var entry = Object.assign({}, normIt, {
+                linesCount: 1,
+                _validPriceSum: normIt.blocked ? 0 : normIt.price * initWeight,
+                _validWeightSum: normIt.blocked ? 0 : initWeight,
+                _allPriceSum: normIt.price * initWeight,
+                _allWeightSum: initWeight
+              });
+              groupIndexByKey[dedupKey] = groupedList.length;
+              groupedList.push(entry);
+            } else {
+              var prev = groupedList[existingIdx];
+              var addWeight = Number(normIt.quantityBought) > 0 ? Number(normIt.quantityBought) : 1;
+              var nextLines = (prev.linesCount || 1) + 1;
+              var nextQtyBought =
+                Math.round(((Number(prev.quantityBought) || 0) + (Number(normIt.quantityBought) || 0)) * 1000) / 1000;
+              var nextLineTotal =
+                Math.round(((Number(prev.lineTotalPrice) || 0) + (Number(normIt.lineTotalPrice) || 0)) * 100) / 100;
+
+              var nextValidPriceSum = prev._validPriceSum + (normIt.blocked ? 0 : normIt.price * addWeight);
+              var nextValidWeightSum = prev._validWeightSum + (normIt.blocked ? 0 : addWeight);
+              var nextAllPriceSum = prev._allPriceSum + normIt.price * addWeight;
+              var nextAllWeightSum = prev._allWeightSum + addWeight;
+
+              var mergedPrice =
+                nextValidWeightSum > 0
+                  ? Math.round((nextValidPriceSum / nextValidWeightSum) * 100) / 100
+                  : Math.round((nextAllPriceSum / Math.max(1, nextAllWeightSum)) * 100) / 100;
+
+              var oldPrice = prev.oldPrice;
+              var pctChange = oldPrice && oldPrice > 0 ? (mergedPrice - oldPrice) / oldPrice : null;
+              var blocked = false;
+              var blockReason = '';
+
+              if (!isFinite(mergedPrice) || mergedPrice <= 0 || mergedPrice > TICKET_MAX_ITEM_PRICE) {
+                blocked = true;
+                blockReason = 'Precio fuera de rango (> ' + TICKET_MAX_ITEM_PRICE.toFixed(0) + ' €)';
+              } else if (pctChange !== null && pctChange > TICKET_MAX_INCREASE_RATIO) {
+                blocked = true;
+                blockReason = 'Subida exagerada (+' + Math.round(pctChange * 100) + ' %)';
+              } else if (pctChange !== null && pctChange < -TICKET_MAX_DECREASE_RATIO) {
+                blocked = true;
+                blockReason = 'Bajada inusual (' + Math.round(pctChange * 100) + ' %)';
+              }
+
+              var mergedSummary = prev.packaged
+                ? 'Agrupado (' +
+                  nextLines +
+                  ' líneas del ticket): ' +
+                  Math.round(nextQtyBought) +
+                  (prev.unit === 'ud' && prev.amount === 1 ? ' uds' : ' envases') +
+                  ' · Total ' +
+                  formatEuro(nextLineTotal)
+                : 'Agrupado (' + nextLines + ' líneas del ticket) · Total ' + formatEuro(nextLineTotal);
+
+              groupedList[existingIdx] = Object.assign({}, prev, {
+                linesCount: nextLines,
+                quantityBought: nextQtyBought,
+                lineTotalPrice: nextLineTotal,
+                price: mergedPrice,
+                pctChange: pctChange,
+                blocked: blocked,
+                blockReason: blockReason,
+                selected: !blocked,
+                boughtSummary: mergedSummary,
+                rateLabel: formatUnitPriceLabel(mergedPrice, prev.amount, prev.unit, prev.packaged, prev.format),
+                _validPriceSum: nextValidPriceSum,
+                _validWeightSum: nextValidWeightSum,
+                _allPriceSum: nextAllPriceSum,
+                _allWeightSum: nextAllWeightSum
+              });
+            }
           }
-          return normalized;
+
+          return groupedList.map(function (it) {
+            var clean = Object.assign({}, it);
+            delete clean._validPriceSum;
+            delete clean._validWeightSum;
+            delete clean._allPriceSum;
+            delete clean._allWeightSum;
+            return clean;
+          });
         }
 
         function toggleTicketPreviewItem(idx) {
@@ -7282,8 +7523,8 @@
 
         function parseTicketWithGemini(partsArray) {
           var ticketPrompt =
-            'Analiza este ticket de supermercado en España y extrae TODOS los productos comprados, tanto ALIMENTACIÓN como LIMPIEZA, HIGIENE y HOGAR (papel higiénico, papel de cocina, detergente, suavizante, gel, champú, lavavajillas, bolsas de basura, etc.).\n' +
-            'IGNORA únicamente bolsas de compra/camiseta de caja, descuentos, cupones, promociones negativas, IVA, base imponible, subtotales, totales, tarjeta, efectivo, cambio y datos de tienda.\n' +
+            'Analiza este ticket de supermercado en España y extrae: 1) El importe TOTAL final pagado del ticket ("ticketTotal"), la fecha del ticket ("ticketDate" en formato YYYY-MM-DD si aparece), y el nombre del supermercado ("storeName" si aparece). 2) TODOS los productos comprados en "items", tanto ALIMENTACIÓN como LIMPIEZA, HIGIENE y HOGAR (papel higiénico, papel de cocina, detergente, suavizante, gel, champú, lavavajillas, bolsas de basura, etc.).\n' +
+            'En "items" IGNORA bolsas de compra/camiseta de caja, descuentos, cupones, promociones negativas, IVA, base imponible, subtotales, totales, tarjeta, efectivo, cambio y datos de tienda.\n' +
             'REGLA CRÍTICA DE ENVASES COMPRADOS ("quantity") VS. UNIDADES DENTRO DEL ENVASE ("packAmount"):\n' +
             '- NUNCA confundas el número de rollos, pastillas, cápsulas o unidades de un paquete con la cantidad comprada. En productos envasados guarda SIEMPRE el precio TOTAL de UN envase completo en unitPricePrinted.\n' +
             '- Ej. papel higiénico 1 paquete de 12 rollos: "1 PAPEL HIGIENICO 12 ROLLOS 4,80" -> {"name":"Papel higiénico","quantity":1,"lineTotalPrice":4.80,"unitPricePrinted":4.80,"packaged":true,"packAmount":12,"bulkWeight":null,"format":"12 rollos","unit":"ud","category":"Hogar"}.\n' +
@@ -7295,9 +7536,9 @@
             '- Ej. a granel al peso: "0,640 kg TOMATE 1,44 € (2,25 €/kg)" -> packaged: false, bulkWeight: 640, lineTotalPrice: 1.44, unitPricePrinted: 2.25, packAmount: 1000, format: "a granel", unit: "g", category: "Fruta y Verdura".\n' +
             '- Ej. bricks leche: "6 LECHE SEMI 1L 5,70" -> quantity: 6, lineTotalPrice: 5.70, unitPricePrinted: 0.95, packaged: true, packAmount: 1000, format: "1 L", unit: "ml", category: "Lácteos y Huevos".\n' +
             'Usa exactamente las categorías "Limpieza", "Higiene" o "Hogar" para productos no alimentarios, y categorías de alimentación normales para comida/bebida.\n' +
-            'Devuelve ÚNICAMENTE un array JSON válido (sin bloques markdown ni texto adicional) con este formato exacto:\n' +
-            '[{"name":"Nombre limpio sin repetir el formato","quantity":1,"lineTotalPrice":3.95,"unitPricePrinted":3.95,"packaged":true,"packAmount":500,"bulkWeight":null,"format":"500 g","unit":"g","category":"Carnes y Aves"}]\n' +
-            'Usa unit exclusivamente entre "g", "ml" o "ud".';
+            'Devuelve ÚNICAMENTE un objeto JSON válido (sin bloques markdown ni texto adicional) con este formato exacto:\n' +
+            '{"ticketTotal":48.30,"ticketDate":"2026-12-19","storeName":"Mercadona","items":[{"name":"Nombre limpio sin repetir el formato","quantity":1,"lineTotalPrice":3.95,"unitPricePrinted":3.95,"packaged":true,"packAmount":500,"bulkWeight":null,"format":"500 g","unit":"g","category":"Carnes y Aves"}]}\n' +
+            'Usa unit exclusivamente entre "g", "ml" o "ud". Si no aparece ticketTotal o ticketDate en el ticket, pon null.';
 
           var allParts = partsArray.concat([{ text: ticketPrompt }]);
           return callGeminiApi(
@@ -7311,180 +7552,93 @@
             }
           ).then(function (rawReply) {
             var cleaned = rawReply.replace(/```json/gi, '').replace(/```/g, '').trim();
-            var startIdx = cleaned.indexOf('[');
-            var endIdx = cleaned.lastIndexOf(']');
-            if (startIdx !== -1 && endIdx !== -1) {
-              cleaned = cleaned.slice(startIdx, endIdx + 1);
+            var parsedObj = null;
+            var objStart = cleaned.indexOf('{');
+            var objEnd = cleaned.lastIndexOf('}');
+            var arrStart = cleaned.indexOf('[');
+            var arrEnd = cleaned.lastIndexOf(']');
+
+            if (objStart !== -1 && objEnd !== -1 && (arrStart === -1 || objStart < arrStart)) {
+              parsedObj = JSON.parse(cleaned.slice(objStart, objEnd + 1));
+            } else if (arrStart !== -1 && arrEnd !== -1) {
+              parsedObj = { items: JSON.parse(cleaned.slice(arrStart, arrEnd + 1)) };
+            } else {
+              throw new Error('Formato de respuesta no válido.');
             }
-            var arr = JSON.parse(cleaned);
-            if (!Array.isArray(arr)) throw new Error('Formato de respuesta no válido.');
-            return buildNormalizedPreviewItems(arr);
+
+            var rawArr = Array.isArray(parsedObj && parsedObj.items)
+              ? parsedObj.items
+              : Array.isArray(parsedObj)
+                ? parsedObj
+                : [];
+            var rawTotal = parsedObj && parsedObj.ticketTotal !== undefined ? Number(parsedObj.ticketTotal) : NaN;
+
+            return {
+              items: buildNormalizedPreviewItems(rawArr),
+              ticketTotal: !isNaN(rawTotal) && rawTotal > 0 && rawTotal < 5000 ? Math.round(rawTotal * 100) / 100 : null,
+              ticketDate: normalizeIsoTicketDate(parsedObj && parsedObj.ticketDate),
+              storeName: String((parsedObj && parsedObj.storeName) || '').trim().slice(0, 40)
+            };
           });
         }
 
-        function handleProcessTextTicket() {
-          if (!ticketTextInput.trim()) {
-            setTicketError('Pega primero el texto de tu ticket de compra.');
+        function processParsedTicketAutomatically(parsedTicket, forceAllowDuplicate) {
+          var items = Array.isArray(parsedTicket && parsedTicket.items) ? parsedTicket.items : [];
+          var itemsSum = 0;
+          for (var s = 0; s < items.length; s++) {
+            itemsSum += Number(items[s] && items[s].lineTotalPrice) || 0;
+          }
+          itemsSum = Math.round(itemsSum * 100) / 100;
+
+          var rawPrintedTotal = Number(parsedTicket && parsedTicket.ticketTotal);
+          var finalTicketTotal =
+            !isNaN(rawPrintedTotal) && rawPrintedTotal > 0 && rawPrintedTotal < 5000
+              ? Math.round(rawPrintedTotal * 100) / 100
+              : itemsSum;
+
+          if (items.length === 0 && finalTicketTotal <= 0) {
+            setTicketLoading(false);
+            setTicketSyncing(false);
+            setTicketStatusText('');
+            setTicketError('No se detectaron productos ni importe total en el ticket.');
             return;
           }
-          setTicketError('');
-          setTicketPreviewItems([]);
 
-          if (hasAiAccess) {
-            setTicketLoading(true);
-            setTicketStatusText('Analizando artículos y normalizando precios...');
-            parseTicketWithGemini([{ text: 'Texto del ticket:\n' + ticketTextInput }])
-              .then(function (items) {
-                setTicketLoading(false);
-                setTicketStatusText('');
-                if (items.length === 0) {
-                  setTicketError('No se detectaron productos con precio en el texto.');
-                } else {
-                  setTicketPreviewItems(items);
-                }
-              })
-              .catch(function (err) {
-                setTicketLoading(false);
-                setTicketStatusText('');
-                if (err && (err.code === 'DAILY_LIMIT_REACHED' || err.code === 'INVALID_PIN')) {
-                  setTicketError(err.message || 'Límite diario alcanzado.');
-                  return;
-                }
-                var localItems = buildNormalizedPreviewItems(parseTicketLinesLocal(ticketTextInput));
-                if (localItems.length > 0) {
-                  setTicketPreviewItems(localItems);
-                } else {
-                  setTicketError(err && err.message ? err.message : 'No se pudieron extraer artículos.');
-                }
-              });
-          } else {
-            var localOnly = buildNormalizedPreviewItems(parseTicketLinesLocal(ticketTextInput));
-            if (localOnly.length === 0) {
-              setTicketError('No se detectaron líneas con formato "Producto 3,95". Configura tu API Key para lectura inteligente.');
-            } else {
-              setTicketPreviewItems(localOnly);
-            }
-          }
-        }
+          var finalDate = normalizeIsoTicketDate(parsedTicket && parsedTicket.ticketDate) || getTodayIsoDate();
+          var monthKey = getMonthKeyFromDate(finalDate);
+          var storeName = String((parsedTicket && parsedTicket.storeName) || '').trim().slice(0, 40) || 'Compra';
 
-        function handleTicketFileUpload(ev) {
-          var file = ev.target && ev.target.files && ev.target.files[0];
-          if (!file) return;
-          setTicketError('');
-          setTicketPreviewItems([]);
-          setTicketLoading(true);
-          setTicketStatusText('Procesando archivo...');
-
-          var isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
-
-          if (isPdf) {
-            var reader = new FileReader();
-            reader.onload = function () {
-              var arrayBuffer = reader.result;
-              if (window.pdfjsLib && window.pdfjsLib.getDocument) {
-                window.pdfjsLib
-                  .getDocument({ data: arrayBuffer })
-                  .promise.then(function (pdfDoc) {
-                    var maxPages = Math.min(pdfDoc.numPages, 4);
-                    var pagePromises = [];
-                    for (var p = 1; p <= maxPages; p++) {
-                      pagePromises.push(
-                        pdfDoc.getPage(p).then(function (page) {
-                          return page.getTextContent().then(function (tc) {
-                            return tc.items
-                              .map(function (it) {
-                                return it.str;
-                              })
-                              .join(' ');
-                          });
-                        })
-                      );
-                    }
-                    return Promise.all(pagePromises);
-                  })
-                  .then(function (pagesTexts) {
-                    var fullPdfText = pagesTexts.join('\n');
-                    if (hasAiAccess) {
-                      return parseTicketWithGemini([{ text: 'Contenido de ticket PDF:\n' + fullPdfText }]);
-                    }
-                    return buildNormalizedPreviewItems(parseTicketLinesLocal(fullPdfText));
-                  })
-                  .then(function (items) {
-                    setTicketLoading(false);
-                    setTicketStatusText('');
-                    if (!items || items.length === 0) {
-                      setTicketError('No se encontraron productos con precio en el PDF. Prueba a subir una foto o pegar el texto.');
-                    } else {
-                      setTicketPreviewItems(items);
-                    }
-                  })
-                  .catch(function (errPdf) {
-                    setTicketLoading(false);
-                    setTicketStatusText('');
-                    setTicketError(errPdf && errPdf.message ? errPdf.message : 'Error al leer el archivo PDF.');
-                  });
-              } else {
-                setTicketLoading(false);
-                setTicketStatusText('');
-                setTicketError('No se pudo cargar el lector PDF. Sube una foto del ticket o pega el texto.');
-              }
-            };
-            reader.readAsArrayBuffer(file);
-          } else {
-            if (!hasAiAccess) {
+          if (!forceAllowDuplicate && finalTicketTotal > 0) {
+            var isDup = ticketHistory.some(function (tk) {
+              return (
+                tk &&
+                tk.date === finalDate &&
+                Math.abs(Number(tk.total || 0) - finalTicketTotal) <= 0.01
+              );
+            });
+            if (isDup) {
               setTicketLoading(false);
+              setTicketSyncing(false);
               setTicketStatusText('');
-              setTicketError('Para leer tickets desde una foto necesitas tener el Worker conectado o tu propia API Key en Configuración.');
+              setPendingDuplicateTicket({
+                items: items,
+                ticketTotal: finalTicketTotal,
+                ticketDate: finalDate,
+                storeName: storeName
+              });
               return;
             }
-            var imgReader = new FileReader();
-            imgReader.onload = function () {
-              var dataUrl = String(imgReader.result || '');
-              var base64Data = dataUrl.split(',')[1] || '';
-              var mimeType = file.type || 'image/jpeg';
-              parseTicketWithGemini([
-                {
-                  inlineData: {
-                    mimeType: mimeType,
-                    data: base64Data
-                  }
-                }
-              ])
-                .then(function (items) {
-                  setTicketLoading(false);
-                  setTicketStatusText('');
-                  if (!items || items.length === 0) {
-                    setTicketError('No se pudieron leer productos en la imagen.');
-                  } else {
-                    setTicketPreviewItems(items);
-                  }
-                })
-                .catch(function (errImg) {
-                  setTicketLoading(false);
-                  setTicketStatusText('');
-                  setTicketError(errImg && errImg.message ? errImg.message : 'Error al analizar la foto del ticket.');
-                });
-            };
-            imgReader.readAsDataURL(file);
           }
-        }
 
-        function handleApplyTicketChanges() {
-          var selectedItems = ticketPreviewItems.filter(function (it) {
-            return it && it.selected && !it.blocked;
+          var validItems = items.filter(function (it) {
+            return it && !it.blocked;
           });
-          if (selectedItems.length === 0) {
-            notify('No hay artículos válidos seleccionados para actualizar.');
-            return;
-          }
 
           var updatedProducts = products.slice();
-          var updatedCount = 0;
-          var createdCount = 0;
           var syncPayloadItems = [];
 
-          for (var i = 0; i < selectedItems.length; i++) {
-            var item = selectedItems[i];
+          for (var i = 0; i < validItems.length; i++) {
+            var item = validItems[i];
             var matchedIndex = -1;
 
             if (item.matchedProductId) {
@@ -7510,7 +7664,6 @@
                 price: Number(item.price),
                 updatedAt: new Date().toISOString()
               });
-              updatedCount++;
               syncPayloadItems.push({
                 id: existing.id,
                 name: existing.name,
@@ -7546,10 +7699,8 @@
               };
               if (alreadyIdx !== -1) {
                 updatedProducts[alreadyIdx] = Object.assign({}, updatedProducts[alreadyIdx], createdProd);
-                updatedCount++;
               } else {
                 updatedProducts.push(createdProd);
-                createdCount++;
               }
               syncPayloadItems.push({
                 id: createdProd.id,
@@ -7565,81 +7716,240 @@
             }
           }
 
-          // NUNCA modifica pantry (Despensa): solo actualiza catálogo local y compartido
-          setProducts(updatedProducts);
-          persistAll({ products: updatedProducts });
-
-          if (!activeWorkerUrl) {
-            setTicketModalOpen(false);
-            setTicketPreviewItems([]);
-            setTicketTextInput('');
-            notify(
-              'Precios actualizados en este dispositivo: ' +
-                updatedCount +
-                ' actualizados y ' +
-                createdCount +
-                ' nuevos (Despensa sin cambios).'
-            );
-            return;
+          var nextTicketHistory = ticketHistory.slice();
+          if (finalTicketTotal > 0) {
+            nextTicketHistory.unshift({
+              id: 'tk_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+              date: finalDate,
+              monthKey: monthKey,
+              total: finalTicketTotal,
+              store: storeName,
+              itemCount: items.length,
+              createdAt: new Date().toISOString()
+            });
           }
 
-          setTicketSyncing(true);
-          setTicketStatusText('Compartiendo precios actualizados con todos los usuarios...');
+          // NUNCA modifica pantry (Despensa): solo actualiza catálogo e historial mensual privado
+          setProducts(updatedProducts);
+          setTicketHistory(nextTicketHistory);
+          setSelectedSpendMonth(monthKey);
+          persistAll({ products: updatedProducts, ticketHistory: nextTicketHistory });
 
-          fetch(activeWorkerUrl + '/catalog/sync', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ items: syncPayloadItems })
-          })
-            .then(function (resp) {
-              return resp.json().then(function (data) {
-                if (!resp.ok || !data || !data.ok) {
-                  throw new Error((data && data.error) || 'Error ' + resp.status);
+          setTicketLoading(false);
+          setTicketSyncing(false);
+          setTicketStatusText('');
+          setTicketError('');
+          setPendingDuplicateTicket(null);
+          setTicketPreviewItems([]);
+          setTicketTextInput('');
+          setTicketModalOpen(false);
+          notify('Ticket añadido correctamente');
+
+          if (activeWorkerUrl && syncPayloadItems.length > 0) {
+            fetch(activeWorkerUrl + '/catalog/sync', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ items: syncPayloadItems })
+            })
+              .then(function (resp) {
+                return resp.json().then(function (data) {
+                  if (!resp.ok || !data || !data.ok) {
+                    throw new Error((data && data.error) || 'Error ' + resp.status);
+                  }
+                  return data;
+                });
+              })
+              .then(function (data) {
+                if (data.updatedAt) setSharedLastSync(data.updatedAt);
+                if (Array.isArray(data.products) && data.products.length > 0) {
+                  setProducts(function (prevProds) {
+                    var mergedRes = mergeSharedCatalogIntoProducts(prevProds, data.products);
+                    persistAll({ products: mergedRes.merged, ticketHistory: nextTicketHistory });
+                    return mergedRes.merged;
+                  });
                 }
-                return data;
-              });
-            })
-            .then(function (data) {
-              if (Array.isArray(data.products) && data.products.length > 0) {
-                var mergedRes = mergeSharedCatalogIntoProducts(updatedProducts, data.products);
-                setProducts(mergedRes.merged);
-                persistAll({ products: mergedRes.merged });
-              }
-              if (data.updatedAt) setSharedLastSync(data.updatedAt);
-              var srvUpdated = Array.isArray(data.updated) ? data.updated.length : updatedCount;
-              var srvCreated = Array.isArray(data.created) ? data.created.length : createdCount;
-              var srvBlocked = Array.isArray(data.blocked) ? data.blocked.length : 0;
-              setTicketSyncing(false);
-              setTicketStatusText('');
-              setTicketModalOpen(false);
-              setTicketPreviewItems([]);
-              setTicketTextInput('');
-              notify(
-                'Catálogo compartido actualizado: ' +
-                  srvUpdated +
-                  ' precios actualizados, ' +
-                  srvCreated +
-                  ' nuevos' +
-                  (srvBlocked > 0 ? ' (' + srvBlocked + ' bloqueados por variación exagerada)' : '') +
-                  '.'
-              );
-            })
-            .catch(function () {
-              setTicketSyncing(false);
-              setTicketStatusText('');
-              setTicketModalOpen(false);
-              setTicketPreviewItems([]);
-              setTicketTextInput('');
-              notify(
-                'Guardado en este dispositivo (' +
-                  updatedCount +
-                  ' precios, ' +
-                  createdCount +
-                  ' nuevos). Sin conexión temporal con el catálogo compartido.'
-              );
-            });
+              })
+              .catch(function () {});
+          }
         }
 
+        function handleDeleteTicketRecord(ticketId) {
+          if (!ticketId) return;
+          var nextHistory = ticketHistory.filter(function (tk) {
+            return tk && tk.id !== ticketId;
+          });
+          setTicketHistory(nextHistory);
+          persistAll({ ticketHistory: nextHistory });
+          notify('Ticket eliminado del gasto mensual.');
+        }
+
+        function handleProcessTextTicket() {
+          if (!ticketTextInput.trim()) {
+            setTicketError('Pega primero el texto de tu ticket de compra.');
+            return;
+          }
+          setTicketError('');
+          setPendingDuplicateTicket(null);
+          var localMeta = extractTicketMetaLocal(ticketTextInput);
+
+          if (hasAiAccess) {
+            setTicketLoading(true);
+            setTicketStatusText('Procesando ticket...');
+            parseTicketWithGemini([{ text: 'Texto del ticket:\n' + ticketTextInput }])
+              .then(function (res) {
+                processParsedTicketAutomatically(
+                  {
+                    items: res.items,
+                    ticketTotal: res.ticketTotal || localMeta.ticketTotal,
+                    ticketDate: res.ticketDate || localMeta.ticketDate,
+                    storeName: res.storeName || localMeta.storeName
+                  },
+                  false
+                );
+              })
+              .catch(function (err) {
+                setTicketLoading(false);
+                setTicketStatusText('');
+                if (err && (err.code === 'DAILY_LIMIT_REACHED' || err.code === 'INVALID_PIN')) {
+                  setTicketError(err.message || 'Límite diario alcanzado.');
+                  return;
+                }
+                var localItems = buildNormalizedPreviewItems(parseTicketLinesLocal(ticketTextInput));
+                if (localItems.length > 0 || localMeta.ticketTotal) {
+                  processParsedTicketAutomatically(
+                    {
+                      items: localItems,
+                      ticketTotal: localMeta.ticketTotal,
+                      ticketDate: localMeta.ticketDate,
+                      storeName: localMeta.storeName
+                    },
+                    false
+                  );
+                } else {
+                  setTicketError(err && err.message ? err.message : 'No se pudo procesar el ticket.');
+                }
+              });
+          } else {
+            var localOnly = buildNormalizedPreviewItems(parseTicketLinesLocal(ticketTextInput));
+            if (localOnly.length === 0 && !localMeta.ticketTotal) {
+              setTicketError('No se detectaron líneas con formato "Producto 3,95".');
+            } else {
+              processParsedTicketAutomatically(
+                {
+                  items: localOnly,
+                  ticketTotal: localMeta.ticketTotal,
+                  ticketDate: localMeta.ticketDate,
+                  storeName: localMeta.storeName
+                },
+                false
+              );
+            }
+          }
+        }
+
+        function handleTicketFileUpload(ev) {
+          var file = ev.target && ev.target.files && ev.target.files[0];
+          if (!file) return;
+          if (ev.target) ev.target.value = '';
+          setTicketError('');
+          setPendingDuplicateTicket(null);
+          setTicketLoading(true);
+          setTicketStatusText('Procesando ticket...');
+
+          var isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+
+          if (isPdf) {
+            var reader = new FileReader();
+            reader.onload = function () {
+              var arrayBuffer = reader.result;
+              if (window.pdfjsLib && window.pdfjsLib.getDocument) {
+                window.pdfjsLib
+                  .getDocument({ data: arrayBuffer })
+                  .promise.then(function (pdfDoc) {
+                    var maxPages = Math.min(pdfDoc.numPages, 4);
+                    var pagePromises = [];
+                    for (var p = 1; p <= maxPages; p++) {
+                      pagePromises.push(
+                        pdfDoc.getPage(p).then(function (page) {
+                          return page.getTextContent().then(function (tc) {
+                            return tc.items
+                              .map(function (it) {
+                                return it.str;
+                              })
+                              .join(' ');
+                          });
+                        })
+                      );
+                    }
+                    return Promise.all(pagePromises);
+                  })
+                  .then(function (pagesTexts) {
+                    var fullPdfText = pagesTexts.join('\n');
+                    var localPdfMeta = extractTicketMetaLocal(fullPdfText);
+                    if (hasAiAccess) {
+                      return parseTicketWithGemini([{ text: 'Contenido de ticket PDF:\n' + fullPdfText }]).then(function (res) {
+                        return {
+                          items: res.items,
+                          ticketTotal: res.ticketTotal || localPdfMeta.ticketTotal,
+                          ticketDate: res.ticketDate || localPdfMeta.ticketDate,
+                          storeName: res.storeName || localPdfMeta.storeName
+                        };
+                      });
+                    }
+                    return {
+                      items: buildNormalizedPreviewItems(parseTicketLinesLocal(fullPdfText)),
+                      ticketTotal: localPdfMeta.ticketTotal,
+                      ticketDate: localPdfMeta.ticketDate,
+                      storeName: localPdfMeta.storeName
+                    };
+                  })
+                  .then(function (parsedPdf) {
+                    processParsedTicketAutomatically(parsedPdf, false);
+                  })
+                  .catch(function (errPdf) {
+                    setTicketLoading(false);
+                    setTicketStatusText('');
+                    setTicketError(errPdf && errPdf.message ? errPdf.message : 'Error al leer el archivo PDF.');
+                  });
+              } else {
+                setTicketLoading(false);
+                setTicketStatusText('');
+                setTicketError('No se pudo cargar el lector PDF. Sube una foto del ticket o pega el texto.');
+              }
+            };
+            reader.readAsArrayBuffer(file);
+          } else {
+            if (!hasAiAccess) {
+              setTicketLoading(false);
+              setTicketStatusText('');
+              setTicketError('Para leer tickets desde una foto necesitas tener el Worker conectado o tu propia API Key en Configuración.');
+              return;
+            }
+            var imgReader = new FileReader();
+            imgReader.onload = function () {
+              var dataUrl = String(imgReader.result || '');
+              var base64Data = dataUrl.split(',')[1] || '';
+              var mimeType = file.type || 'image/jpeg';
+              parseTicketWithGemini([
+                {
+                  inlineData: {
+                    mimeType: mimeType,
+                    data: base64Data
+                  }
+                }
+              ])
+                .then(function (parsedImg) {
+                  processParsedTicketAutomatically(parsedImg, false);
+                })
+                .catch(function (errImg) {
+                  setTicketLoading(false);
+                  setTicketStatusText('');
+                  setTicketError(errImg && errImg.message ? errImg.message : 'Error al analizar la foto del ticket.');
+                });
+            };
+            imgReader.readAsDataURL(file);
+          }
+        }
         // =======================================================================
         // LISTA DE LA COMPRA Y WHATSAPP (ENVASADOS VS. GRANEL)
         // =======================================================================
@@ -9296,6 +9606,7 @@
                           onClick: function () {
                             setTicketError('');
                             setTicketPreviewItems([]);
+                            setPendingDuplicateTicket(null);
                             setTicketStatusText('');
                             setTicketModalOpen(true);
                           },
@@ -9343,6 +9654,180 @@
                       )
                     )
                   ),
+
+                  // Gasto real del mes (privado en este dispositivo) + lista desplegable de tickets
+                  (function () {
+                    var monthTickets = ticketHistory.filter(function (tk) {
+                      return tk && (tk.monthKey || getMonthKeyFromDate(tk.date)) === selectedSpendMonth;
+                    });
+                    var monthTotal = 0;
+                    for (var mt = 0; mt < monthTickets.length; mt++) {
+                      monthTotal += Number(monthTickets[mt].total || 0);
+                    }
+                    var currentMonthKey = getTodayIsoDate().slice(0, 7);
+                    var canGoNextMonth = selectedSpendMonth < currentMonthKey;
+
+                    return h(
+                      'div',
+                      { className: 'bg-white rounded-3xl p-4 border border-[#E3E6DF] space-y-2.5 shadow-sm' },
+                      h(
+                        'div',
+                        { className: 'flex items-center justify-between gap-2' },
+                        h(
+                          'div',
+                          { className: 'min-w-0' },
+                          h(
+                            'span',
+                            { className: 'text-[11px] font-bold text-[#5D6E66] uppercase tracking-wide' },
+                            'Gasto real del mes'
+                          ),
+                          h(
+                            'div',
+                            { className: 'flex items-center gap-1.5 mt-0.5' },
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                title: 'Mes anterior',
+                                onClick: function () {
+                                  setSelectedSpendMonth(shiftMonthKey(selectedSpendMonth, -1));
+                                  setMonthlyTicketsOpen(false);
+                                },
+                                className:
+                                  'w-6 h-6 rounded-lg bg-[#F7F6F2] border border-[#DCE1DA] text-[#4A6B5D] flex items-center justify-center cursor-pointer'
+                              },
+                              h(SvgIcon, { name: 'chevronLeft', className: 'w-3.5 h-3.5' })
+                            ),
+                            h(
+                              'span',
+                              { className: 'text-xs font-extrabold text-[#24332C] min-w-[104px] text-center' },
+                              formatMonthLabel(selectedSpendMonth)
+                            ),
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                title: 'Mes siguiente',
+                                disabled: !canGoNextMonth,
+                                onClick: function () {
+                                  if (!canGoNextMonth) return;
+                                  setSelectedSpendMonth(shiftMonthKey(selectedSpendMonth, 1));
+                                  setMonthlyTicketsOpen(false);
+                                },
+                                className:
+                                  'w-6 h-6 rounded-lg bg-[#F7F6F2] border border-[#DCE1DA] text-[#4A6B5D] flex items-center justify-center cursor-pointer disabled:opacity-35'
+                              },
+                              h(SvgIcon, { name: 'chevronRight', className: 'w-3.5 h-3.5' })
+                            )
+                          )
+                        ),
+                        h(
+                          'div',
+                          { className: 'text-right shrink-0' },
+                          h(
+                            'p',
+                            { className: 'text-lg font-extrabold text-[#4A6B5D]' },
+                            formatEuro(monthTotal)
+                          ),
+                          h(
+                            'p',
+                            { className: 'text-[11px] font-semibold text-[#6F8078]' },
+                            monthTickets.length === 0
+                              ? 'Sin tickets'
+                              : monthTickets.length === 1
+                                ? '1 ticket'
+                                : monthTickets.length + ' tickets'
+                          )
+                        )
+                      ),
+
+                      monthTickets.length > 0
+                        ? h(
+                            'div',
+                            { className: 'space-y-2 pt-1 border-t border-[#ECEEE9]' },
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                onClick: function () {
+                                  setMonthlyTicketsOpen(function (prev) {
+                                    return !prev;
+                                  });
+                                },
+                                className:
+                                  'w-full flex items-center justify-between text-xs font-bold text-[#4A6B5D] py-1 cursor-pointer'
+                              },
+                              h(
+                                'span',
+                                null,
+                                monthlyTicketsOpen
+                                  ? 'Ocultar tickets del mes'
+                                  : 'Ver tickets del mes (' + monthTickets.length + ')'
+                              ),
+                              h('span', { className: 'text-[11px]' }, monthlyTicketsOpen ? '▴' : '▾')
+                            ),
+                            monthlyTicketsOpen
+                              ? h(
+                                  'div',
+                                  { className: 'space-y-1.5 max-h-56 overflow-y-auto' },
+                                  monthTickets.map(function (tk) {
+                                    return h(
+                                      'div',
+                                      {
+                                        key: tk.id,
+                                        className:
+                                          'flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-[#FAFBF9] border border-[#E3E6DF]'
+                                      },
+                                      h(
+                                        'div',
+                                        { className: 'min-w-0' },
+                                        h(
+                                          'p',
+                                          { className: 'text-xs font-bold text-[#24332C] truncate' },
+                                          formatShortTicketDate(tk.date) + ' · ' + (tk.store || 'Compra')
+                                        ),
+                                        tk.itemCount > 0
+                                          ? h(
+                                              'p',
+                                              { className: 'text-[10px] text-[#6F8078]' },
+                                              tk.itemCount + (tk.itemCount === 1 ? ' artículo' : ' artículos')
+                                            )
+                                          : null
+                                      ),
+                                      h(
+                                        'div',
+                                        { className: 'flex items-center gap-2 shrink-0' },
+                                        h(
+                                          'span',
+                                          { className: 'text-xs font-extrabold text-[#4A6B5D]' },
+                                          formatEuro(tk.total)
+                                        ),
+                                        h(
+                                          'button',
+                                          {
+                                            type: 'button',
+                                            title: 'Eliminar ticket del mes',
+                                            onClick: function () {
+                                              handleDeleteTicketRecord(tk.id);
+                                            },
+                                            className:
+                                              'w-6 h-6 rounded-lg text-[#7B8B83] hover:bg-[#F9ECEA] hover:text-[#A14A45] flex items-center justify-center cursor-pointer'
+                                          },
+                                          h(SvgIcon, { name: 'x', className: 'w-3.5 h-3.5' })
+                                        )
+                                      )
+                                    );
+                                  })
+                                )
+                              : null
+                          )
+                        : h(
+                            'p',
+                            { className: 'text-[11px] text-[#6F8078] pt-1 border-t border-[#ECEEE9]' },
+                            'Sube tus tickets en PDF, foto o texto para llevar el gasto real de cada mes.'
+                          )
+                    );
+                  })(),
 
                   // Lista de la compra (diferenciando envasados: 1 envase / X envases vs. granel en gramos/kg)
                   h(
@@ -12248,9 +12733,7 @@
                       h(
                         'p',
                         { className: 'text-[11px] text-[#5D6E66]' },
-                        activeWorkerUrl
-                          ? 'Actualiza precios por unidad, envase, kg o L para todos (no modifica tu Despensa)'
-                          : 'Actualiza precios por unidad, envase, kg o L en el catálogo (no modifica tu Despensa)'
+                        'Suma el importe a tu gasto del mes y actualiza precios automáticamente'
                       )
                     ),
                     h(
@@ -12283,7 +12766,7 @@
                           onClick: function () {
                             setTicketMode(m.id);
                             setTicketError('');
-                            setTicketPreviewItems([]);
+                            setPendingDuplicateTicket(null);
                             setTicketStatusText('');
                           },
                           className:
@@ -12346,7 +12829,7 @@
                             className:
                               'w-full py-2.5 rounded-2xl bg-[#4A6B5D] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50'
                           },
-                          'Analizar texto del ticket'
+                          'Añadir ticket'
                         )
                       )
                     : null,
@@ -12370,146 +12853,51 @@
                       )
                     : null,
 
-                  ticketPreviewItems.length > 0
-                    ? (function () {
-                        var selectedCount = ticketPreviewItems.filter(function (x) {
-                          return x.selected && !x.blocked;
-                        }).length;
-                        var blockedCount = ticketPreviewItems.filter(function (x) {
-                          return x.blocked;
-                        }).length;
-
-                        return h(
+                  pendingDuplicateTicket
+                    ? h(
+                        'div',
+                        {
+                          className:
+                            'p-3.5 rounded-2xl bg-[#FDF3E7] border border-[#F0D5B0] space-y-2.5'
+                        },
+                        h(
+                          'p',
+                          { className: 'text-xs font-bold text-[#9A5B13]' },
+                          'Ya tienes un ticket del ' +
+                            formatShortTicketDate(pendingDuplicateTicket.ticketDate) +
+                            ' por ' +
+                            formatEuro(pendingDuplicateTicket.ticketTotal) +
+                            '. ¿Quieres añadirlo igualmente?'
+                        ),
+                        h(
                           'div',
-                          { className: 'space-y-2.5 pt-1' },
+                          { className: 'flex gap-2' },
                           h(
-                            'div',
-                            { className: 'flex items-center justify-between gap-2' },
-                            h(
-                              'p',
-                              { className: 'text-xs font-extrabold text-[#4A6B5D]' },
-                              'Productos detectados (' + selectedCount + '/' + ticketPreviewItems.length + ' seleccionados)'
-                            ),
-                            blockedCount > 0
-                              ? h(
-                                  'span',
-                                  { className: 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FDF3E7] text-[#9A5B13]' },
-                                  blockedCount + (blockedCount === 1 ? ' bloqueado' : ' bloqueados')
-                                )
-                              : null
-                          ),
-                          h(
-                            'div',
-                            { className: 'max-h-60 overflow-y-auto space-y-2' },
-                            ticketPreviewItems.map(function (it, idx) {
-                              var pctTxt =
-                                it.pctChange !== null
-                                  ? (it.pctChange >= 0 ? '+' : '') + Math.round(it.pctChange * 100) + ' %'
-                                  : '';
-                              return h(
-                                'div',
-                                {
-                                  key: idx,
-                                  onClick: function () {
-                                    if (!it.blocked) toggleTicketPreviewItem(idx);
-                                  },
-                                  className:
-                                    'p-2.5 rounded-2xl border flex items-start gap-2.5 transition ' +
-                                    (it.blocked
-                                      ? 'bg-[#FDF3E7] border-[#F0D5B0] opacity-85'
-                                      : it.selected
-                                        ? 'bg-[#FAFBF9] border-[#C6D5C7] cursor-pointer'
-                                        : 'bg-[#F4F6F3] border-[#E3E6DF] opacity-55 cursor-pointer')
-                                },
-                                h(
-                                  'div',
-                                  {
-                                    className:
-                                      'mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 ' +
-                                      (it.blocked
-                                        ? 'bg-[#F0D5B0] border-[#D9A76A] text-[#9A5B13]'
-                                        : it.selected
-                                          ? 'bg-[#4A6B5D] border-[#4A6B5D] text-white'
-                                          : 'bg-white border-[#B9C7BA]')
-                                  },
-                                  it.blocked
-                                    ? h('span', { className: 'text-[10px] font-black' }, '!')
-                                    : it.selected
-                                      ? h(SvgIcon, { name: 'check', className: 'w-3 h-3' })
-                                      : null
-                                ),
-                                h(
-                                  'div',
-                                  { className: 'flex-1 min-w-0 space-y-0.5' },
-                                  h(
-                                    'div',
-                                    { className: 'flex items-center justify-between gap-1.5' },
-                                    h(
-                                      'span',
-                                      { className: 'text-xs font-extrabold text-[#24332C] truncate' },
-                                      it.icon + ' ' + it.name
-                                    ),
-                                    h(
-                                      'span',
-                                      {
-                                        className:
-                                          'text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0 ' +
-                                          (it.blocked
-                                            ? 'bg-[#F9ECEA] text-[#A14A45]'
-                                            : it.isNew
-                                              ? 'bg-[#E5ECE6] text-[#4A6B5D]'
-                                              : 'bg-white border border-[#DCE3DC] text-[#4A6B5D]')
-                                      },
-                                      it.blocked ? 'Bloqueado' : it.isNew ? 'Nuevo' : 'Actualiza'
-                                    )
-                                  ),
-                                  h(
-                                    'p',
-                                    { className: 'text-[11px] font-bold text-[#4A6B5D]' },
-                                    it.rateLabel
-                                  ),
-                                  it.boughtSummary
-                                    ? h(
-                                        'p',
-                                        { className: 'text-[10px] text-[#6F8078]' },
-                                        it.boughtSummary
-                                      )
-                                    : null,
-                                  !it.blocked && it.oldPrice !== null
-                                    ? h(
-                                        'p',
-                                        { className: 'text-[10px] text-[#5D6E66]' },
-                                        'Antes ' + formatEuro(it.oldPrice) + ' → Ahora ' + formatEuro(it.price) + (pctTxt ? ' (' + pctTxt + ')' : '')
-                                      )
-                                    : null,
-                                  it.blocked
-                                    ? h(
-                                        'p',
-                                        { className: 'text-[10px] font-bold text-[#A14A45]' },
-                                        it.blockReason + (it.oldPrice ? ' · se mantiene ' + formatEuro(it.oldPrice) : '')
-                                      )
-                                    : null
-                                )
-                              );
-                            })
+                            'button',
+                            {
+                              type: 'button',
+                              onClick: function () {
+                                processParsedTicketAutomatically(pendingDuplicateTicket, true);
+                              },
+                              className:
+                                'flex-1 py-2 rounded-xl bg-[#4A6B5D] text-white text-xs font-extrabold cursor-pointer'
+                            },
+                            'Añadir igualmente'
                           ),
                           h(
                             'button',
                             {
                               type: 'button',
-                              disabled: selectedCount === 0 || ticketSyncing,
-                              onClick: handleApplyTicketChanges,
+                              onClick: function () {
+                                setPendingDuplicateTicket(null);
+                              },
                               className:
-                                'w-full py-3 rounded-2xl bg-[#4A6B5D] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50'
+                                'px-3 py-2 rounded-xl bg-white border border-[#DCE1DA] text-[#5D6E66] text-xs font-bold cursor-pointer'
                             },
-                            ticketSyncing
-                              ? 'Sincronizando catálogo...'
-                              : activeWorkerUrl
-                                ? 'Actualizar ' + selectedCount + ' precios para todos'
-                                : 'Actualizar ' + selectedCount + ' precios en el catálogo'
+                            'Cancelar'
                           )
-                        );
-                      })()
+                        )
+                      )
                     : null
                 )
               )
